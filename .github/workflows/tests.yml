@@ -1,0 +1,26 @@
+name: DocShare tests
+
+on: [push, pull_request]
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Build DocShare
+        run: docker build -t docshare:test .
+      - name: Run tests in the image
+        run: |
+          docker run --rm --network none -v "$PWD/tests:/app/tests:ro" \
+            docshare:test python -m pytest -p no:cacheprovider
+      - name: Check server startup
+        run: |
+          docker run -d --name docshare -p 127.0.0.1:8000:8000 docshare:test
+          trap 'docker logs docshare; docker rm -f docshare' EXIT
+          curl --fail --retry 10 --retry-connrefused --retry-delay 1 http://127.0.0.1:8000/ | grep -q '<title>DocShare</title>'
