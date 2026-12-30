@@ -1,0 +1,263 @@
+import os, tempfile
+from uuid import uuid4
+os.environ["DATA_DIR"] = tempfile.mkdtemp()
+os.environ["ANTHROPIC_API_KEY"] = ""
+import numpy as np
+import pytest
+from app.db import db
+from fastapi.testclient import TestClient
+from app import rag
+from app.main import app
+
+rag.embed = lambda texts: np.ones((len(texts), 4), dtype=np.float32) / 2  # no model download
+client = TestClient(app)
+
+def signup(email):
+    r = client.post("/api/register", json={"email": email, "password": "password123"})
+    return {"Authorization": "Bearer " + r.json()["token"]}
+
+def test_share_and_revoke():
+    a, b = signup("a@x.com"), signup("b@x.com")
+    fid = client.post("/api/files", headers=a, files={"file": ("s.txt", b"the secret code is mango")}).json()["id"]
+    sources = lambda: client.post("/api/ask", headers=b, json={"question": "secret code"}).json()["sources"]
+    assert sources() == []
+    assert client.get(f"/api/files/{fid}/download", headers=b).status_code == 404
+    client.post(f"/api/files/{fid}/share", headers=a, json={"email": "b@x.com"})
+    assert sources()
+    client.post(f"/api/files/{fid}/revoke", headers=a, json={"email": "b@x.com"})
+    assert sources() == []
+
+def test_access_changes(monkeypatch):
+    owner, reader, other = [signup(x + "@test.com") for x in ("owner", "reader", "other")]
+    secret = "private mango record"
+    fid = client.post("/api/files", headers=owner, files={"file": ("secret.txt", secret)}).json()["id"]
+    url = f"/api/files/{fid}"
+    recipient = {"email": "reader@test.com"}
+    client.post("/api/files", headers=reader, files={"file": ("own.md", "public mango")})
+    with db() as c:
+        uid = c.execute("SELECT id FROM users WHERE email=?", (recipient["email"],)).fetchone()[0]
+
+    def ask():
+        return client.post("/api/ask", headers=reader, json={"question": "mango"}).json()
+
+    def denied():
+        assert client.get(url + "/download", headers=reader).status_code == 404
+        assert fid not in [f["id"] for f in client.get("/api/files", headers=reader).json()]
+        for mode in ("keyword", "semantic", "hybrid"):
+            hits = rag.search(uid, "mango", mode=mode)
+            assert hits and all(h["file_id"] != fid for h in hits)
+        result = ask()
+        assert secret not in result["answer"]
+        assert all(s["file_id"] != fid for s in result["sources"])
+
+    denied()
+    assert client.post(url + "/share", headers=owner, json=recipient).status_code == 200
+    for headers in (other, reader):
+        assert client.delete(url, headers=headers).status_code == 404
+        assert client.post(url + "/share", headers=headers, json={"email": "other@test.com"}).status_code == 404
+        assert client.post(url + "/revoke", headers=headers, json=recipient).status_code == 404
+    assert client.get(url + "/download", headers=other).status_code == 404
+    assert client.get(url + "/download", headers=reader).text == secret
+    assert secret in ask()["answer"]
+
+    def revoke_during_answer(question, hits):
+        assert client.post(url + "/revoke", headers=owner, json=recipient).status_code == 200
+        return secret
+
+    with monkeypatch.context() as patch:
+        patch.setattr(rag, "answer", revoke_during_answer)
+        result = ask()
+        assert secret not in result["answer"]
+        assert not result["sources"]
+    denied()
+    assert client.get(url + "/download", headers=owner).text == secret
+
+    assert client.post(url + "/share", headers=owner, json=recipient).status_code == 200
+    embed = rag.embed
+
+    def revoke_during_search(texts):
+        assert client.post(url + "/revoke", headers=owner, json=recipient).status_code == 200
+        return embed(texts)
+
+    monkeypatch.setattr(rag, "embed", revoke_during_search)
+    assert not rag.search(uid, "mango")
+
+
+@pytest.mark.parametrize("name,body,status", [
+    ("bad.exe", b"text", 400),
+    ("empty.md", b"   ", 400),
+    ("broken.pdf", b"not a PDF", 400),
+    ("binary.txt", bytes([255, 0]), 400),
+    ("large.txt", b"x" * 10_000_001, 413),
+], ids=["extension", "blank", "pdf", "encoding", "oversized"])
+def test_invalid_upload(name, body, status):
+    headers = signup(name + "@upload.test")
+    response = client.post("/api/files", headers=headers, files={"file": (name, body)})
+    assert response.status_code == status
+    assert client.get("/api/files", headers=headers).json() == []
+
+
+def test_login_limit_and_expiry(monkeypatch):
+    from types import SimpleNamespace
+    from app import main
+    clock = [2_000_000_000]
+    monkeypatch.setattr(main, "time", SimpleNamespace(time=lambda: clock[0]))
+    email = "limited@test.com"
+    signup(email)
+    local = TestClient(app, client=("192.0.2.1", 1000))
+    credentials = {"email": email, "password": "password123"}
+    for _ in range(5):
+        assert local.post("/api/login", json={"email": email.upper(), "password": "incorrect"}).status_code == 401
+    clock[0] += 10
+    blocked = local.post("/api/login", json=credentials)
+    assert blocked.status_code == 429
+    assert blocked.headers["Retry-After"] == "290"
+    assert client.post("/api/login", json=credentials).status_code == 200
+    assert local.post("/api/login", json=credentials).status_code == 429
+    clock[0] += 290
+    assert local.post("/api/login", json=credentials).status_code == 200
+
+
+def test_login_success_resets_failures():
+    email = "reset@test.com"
+    signup(email)
+    for _ in range(2):
+        for _ in range(4):
+            assert client.post("/api/login", json={"email": email, "password": "incorrect"}).status_code == 401
+        assert client.post("/api/login", json={"email": email, "password": "password123"}).status_code == 200
+
+
+def test_ip_limit_across_unknown_emails():
+    local = TestClient(app, client=("192.0.2.2", 1000))
+    for i in range(31):
+        r = local.post("/api/login", json={"email": f"unknown{i}@test.com", "password": "incorrect"})
+        assert r.status_code == (401 if i < 30 else 429)
+
+
+def test_concurrent_login_limit():
+    from concurrent.futures import ThreadPoolExecutor
+    local = TestClient(app, client=("192.0.2.3", 1000))
+
+    def attempt(_):
+        return local.post("/api/login", json={"email": "pending@test.com", "password": "incorrect"}).status_code
+
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        results = list(pool.map(attempt, range(8)))
+    assert sorted(results) == [401] * 5 + [429] * 3
+
+
+@pytest.fixture
+def invitation():
+    suffix = uuid4().hex
+    email = suffix + "@reader.test"
+    owner, reader = signup(suffix + "@owner.test"), signup(email)
+    fid = client.post("/api/files", headers=owner, files={"file": ("note.txt", b"purple iris")}).json()["id"]
+    return owner, reader, {"email": email}, f"/api/files/{fid}"
+
+
+def issue(owner, recipient, url):
+    response = client.post(url + "/link", headers=owner, json={**recipient, "minutes": 10})
+    assert response.status_code == 200
+    return {"token": response.json()["path"].split("#invite=")[1]}
+
+
+def test_link_expiry(invitation):
+    owner, reader, recipient, url = invitation
+    link = issue(owner, recipient, url)
+    assert client.post("/api/links/accept", json=link).status_code == 401
+    assert client.post("/api/links/accept", headers=owner, json=link).status_code == 404
+
+    def check(allowed):
+        assert bool(client.get("/api/files", headers=reader).json()) == allowed
+        assert client.get(url + "/download", headers=reader).status_code == (200 if allowed else 404)
+        answer = client.post("/api/ask", headers=reader, json={"question": "iris"}).json()
+        assert bool(answer["sources"]) == allowed
+        assert ("purple iris" in answer["answer"]) == allowed
+
+    check(False)
+    assert client.post("/api/links/accept", headers=reader, json=link).status_code == 200
+    check(True)
+    for path in ("/link", "/cancel-link"):
+        assert client.post(url + path, headers=reader, json=recipient).status_code == 404
+    with db() as c:
+        c.execute("UPDATE links SET expires=strftime('%s','now') WHERE file_id=?", (url.split("/")[-1],))
+    check(False)
+    assert client.post("/api/links/accept", headers=reader, json=link).status_code == 404
+
+
+def test_direct_share_survives_link_expiry(invitation):
+    owner, reader, recipient, url = invitation
+    link = issue(owner, recipient, url)
+    assert client.post("/api/links/accept", headers=reader, json=link).status_code == 200
+    assert client.post(url + "/share", headers=owner, json=recipient).status_code == 200
+    with db() as c:
+        c.execute("UPDATE links SET expires=0 WHERE file_id=?", (url.split("/")[-1],))
+    assert client.post("/api/links/accept", headers=reader, json=link).status_code == 404
+    assert client.get(url + "/download", headers=reader).status_code == 200
+
+
+def test_replace_cancel_and_revoke_link(invitation):
+    owner, reader, recipient, url = invitation
+    for minutes in (0, 43201):
+        assert client.post(url + "/link", headers=owner, json={**recipient, "minutes": minutes}).status_code == 422
+    first = issue(owner, recipient, url)
+    second = issue(owner, recipient, url)
+    def accept(link):
+        return client.post("/api/links/accept", headers=reader, json=link).status_code
+    assert accept(first) == 404
+    assert accept(second) == 200
+    assert client.post(url + "/share", headers=owner, json=recipient).status_code == 200
+    assert client.post(url + "/cancel-link", headers=owner, json=recipient).status_code == 200
+    assert accept(second) == 404
+    assert client.get(url + "/download", headers=reader).status_code == 200
+    third = issue(owner, recipient, url)
+    assert accept(third) == 200
+    assert client.post(url + "/revoke", headers=owner, json=recipient).status_code == 200
+    assert accept(third) == 404
+    assert client.get(url + "/download", headers=reader).status_code == 404
+    last = issue(owner, recipient, url)
+    assert client.delete(url, headers=owner).status_code == 200
+    assert accept(last) == 404
+
+
+def test_access_list_owner_only(invitation):
+    owner, reader, recipient, url = invitation
+    path = url + "/access"
+    assert client.get(path).status_code == 401
+    stranger = signup("outsider@access.test")
+    assert client.get(path, headers=stranger).status_code == 404
+    initial = client.get(path, headers=owner).json()
+    assert len(initial) == 1 and initial[0]["owner"]
+    assert initial[0]["email"].endswith("@owner.test")
+    assert client.post(url + "/share", headers=owner, json=recipient).status_code == 200
+    assert client.get(path, headers=reader).status_code == 404
+    people = client.get(path, headers=owner).json()
+    assert people[1] == {**recipient, "owner": 0, "direct": 1, "accepted": None, "expires": None}
+    other = client.post("/api/files", headers=owner, files={"file": ("other.txt", b"other")}).json()["id"]
+    assert client.get(f"/api/files/{other}/access", headers=owner).json() == initial
+    client.post(url + "/revoke", headers=owner, json=recipient)
+    assert client.get(path, headers=owner).json() == initial
+
+
+def test_access_list_links(invitation):
+    owner, reader, recipient, url = invitation
+    def people():
+        return client.get(url + "/access", headers=owner).json()
+
+    link = issue(owner, recipient, url)
+    pending = people()[1]
+    assert set(pending) == {"email", "owner", "direct", "accepted", "expires"}
+    assert pending["email"] == recipient["email"] and pending["expires"] > 0
+    assert pending["accepted"] == pending["direct"] == 0
+    assert client.post("/api/links/accept", headers=reader, json=link).status_code == 200
+    assert client.get(url + "/access", headers=reader).status_code == 404
+    assert people()[1]["accepted"] == 1
+    client.post(url + "/share", headers=owner, json=recipient)
+    assert len(people()) == 2 and people()[1]["direct"] == 1
+    client.post(url + "/cancel-link", headers=owner, json=recipient)
+    assert people()[1]["expires"] is None
+    client.post(url + "/revoke", headers=owner, json=recipient)
+    issue(owner, recipient, url)
+    with db() as c:
+        c.execute("UPDATE links SET expires=0 WHERE file_id=?", (url.split("/")[-1],))
+    assert len(people()) == 1
