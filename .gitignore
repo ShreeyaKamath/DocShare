@@ -1,0 +1,14 @@
+.venv/
+data/
+.env
+__pycache__/
+.pytest_cache/
+.env.*
+!.env.example
+.vscode/
+*.pyc
+*.zip
+
+# Only the root README belongs in the repository.
+*.[mM][dD]
+!/README.md
