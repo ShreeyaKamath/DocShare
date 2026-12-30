@@ -1,0 +1,639 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>DocShare</title>
+<style>
+:root{--ink:#182139;--dim:#606b82;--line:#e1e5ef;--blue:#5046df;--wash:#eeedff;--bg:#f6f7fb}
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+body{margin:0;color:var(--ink);background:var(--bg);font:15px/1.5 "Segoe UI",system-ui,sans-serif}
+h1,h2,h3,p{margin:0}h1,h2,h3{line-height:1.2;letter-spacing:-.035em}
+h1{font-size:32px}h2{font-size:21px}h3{font-size:17px}
+small,.muted{color:var(--dim);font-size:13px}
+button,input,textarea,select{font:inherit;color:inherit}
+button,.row,.brand,.between{display:flex;align-items:center;gap:10px}
+.between{justify-content:space-between}
+button{font-size:14px;justify-content:center;cursor:pointer;font-weight:600;background:white;border:1px solid var(--line);padding:10px 15px;border-radius:10px;transition:background .15s}
+button:hover{background:#f0f2f9}
+button:disabled{cursor:wait;opacity:.55}
+.primary{background:var(--blue);color:white;border-color:transparent;box-shadow:0 3px 6px #473dd31c}
+.primary:hover{background:#4035c4}
+.plain,.icon,.link{background:transparent;border:0;padding:8px;color:var(--dim)}
+.link{color:var(--blue);padding:4px}
+.danger{color:#b92b3d}
+:focus-visible{outline:3px solid #9692ff;outline-offset:2px}
+input,select,textarea{width:100%;background:white;border:1px solid #d7dce9;border-radius:10px;padding:12px 14px;min-width:0}
+input::placeholder,textarea::placeholder{color:#778197}
+label{display:block;font-size:14px;font-weight:600}
+label input,label select{display:block;margin-top:7px;font-weight:400}
+svg.i{width:19px;height:19px;flex:none;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.brand{font-weight:750;font-size:23px;letter-spacing:-1px}
+.logo{width:36px;height:36px;background:var(--blue);color:white;border-radius:11px;display:grid;place-items:center}
+.logo svg.i{width:24px;height:24px}
+.stack{display:grid;gap:18px}
+#auth{min-height:100dvh;display:grid;place-items:center;padding:5vh 4vw;background:radial-gradient(ellipse at 12% 18%,#e6e6ff,transparent 55%),#f5f6fc}
+.loginCard{width:min(100%,1050px);display:grid;grid-template-columns:1fr 1fr;background:white;border-radius:26px;overflow:hidden;box-shadow:0 20px 75px #28306b16;border:1px solid #ffffff}
+.hero{background:radial-gradient(ellipse at 85% 45%,#8473ff,transparent 63%),linear-gradient(145deg,#4336ca,#5749ed 50%,#392cae);color:white;padding:42px 48px;display:flex;flex-direction:column;justify-content:space-between;position:relative;isolation:isolate}
+.hero:before{content:"";position:absolute;inset:0;z-index:-1;background-image:radial-gradient(#ffffff30 1px,transparent 1px);background-size:23px 23px;mask-image:linear-gradient(transparent,#000 40%,transparent 85%)}
+.hero .logo{background:white;color:var(--blue)}
+.hero h2{font-size:clamp(30px,3vw,42px);line-height:1.1;letter-spacing:-.045em}
+.hero p{color:#e4e2ff;margin-top:14px;max-width:360px;font-size:16px}
+.art{width:100%;height:auto;aspect-ratio:4/3;max-height:265px;margin:15px 0}
+.sign{align-self:center;padding:60px clamp(30px,5vw,74px)}
+.sign .brand{display:none}
+.sign h1{margin-bottom:8px}
+.sign form{margin:30px 0 20px}
+.sign .primary{margin-top:6px;min-height:48px}
+.sign .row{justify-content:center;gap:4px;flex-wrap:wrap}
+.password{position:relative}
+.password input{padding-right:48px}
+.password button{position:absolute;right:6px;bottom:6px}
+.notice{border-radius:10px;padding:12px;background:var(--wash);color:#4037ab;font-size:14px}
+.error{color:#b3243c;font-size:14px;overflow-wrap:anywhere}
+.error:empty{display:none}
+#workspace{display:grid;grid-template-columns:224px minmax(0,1fr);min-height:100dvh}
+aside{padding:28px 16px 22px;background:white;border-right:1px solid var(--line);display:flex;flex-direction:column;gap:32px}
+aside .brand{padding-left:10px}
+nav{display:grid;gap:6px}
+nav button{justify-content:flex-start;border:0;color:var(--dim);padding:12px;gap:12px}
+nav .selected,.selected:hover{background:var(--wash);color:var(--blue)}
+.count{margin-left:auto;font-size:12px}
+.profile{margin-top:auto;border-top:1px solid var(--line);padding:18px 3px 0;display:grid;gap:10px}
+.avatar{display:grid;place-items:center;border-radius:50%;background:#dff4ef;color:#146a5b;width:34px;height:34px;font-weight:700;flex:none}
+.truncate{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
+.profile .row{min-width:0;font-size:13px}
+.profile .plain{justify-content:flex-start}
+main{padding:36px clamp(20px,3vw,52px);min-width:0;max-width:1650px;width:100%;margin:0 auto}
+header p{margin-top:6px}
+.columns{display:grid;grid-template-columns:minmax(0,1fr) minmax(300px,31%);align-items:start;gap:22px;margin-top:28px}
+.card,dialog{background:white;border:1px solid var(--line);border-radius:17px;box-shadow:0 3px 8px #161b4204;overflow:hidden;min-width:0}
+.tools{padding:18px;gap:12px}
+.search{flex:1;position:relative}
+.search svg{position:absolute;left:12px;top:11px;color:var(--dim)}
+.search input{padding:10px 10px 10px 39px;background:var(--bg);font-size:14px;border-color:transparent}
+.tools select{width:auto;font-size:13px;padding:10px}
+.file{display:flex;align-items:center;gap:13px;border-top:1px solid var(--line);padding:16px 20px}
+.file:hover{background:#fbfbfe}
+.fileInfo{min-width:0;flex:1}
+.fileInfo strong{display:block;font-size:14px;font-weight:600}
+.fileInfo small{font-size:12px}
+.badge{display:inline-flex;align-items:center;gap:5px;color:#15765c;font-size:12px}
+.badge:before{content:"";height:6px;width:6px;border-radius:50%;background:currentColor}
+.processing{color:#946000}.failed{color:#bc3044}
+.fileIcon,.spark{flex:none;width:42px;height:46px;background:#edf3ff;color:#3269bd;display:grid;place-items:center;border-radius:10px;font-size:11px;font-weight:750}
+.pdf{background:#ffefef;color:#c13443}.md{background:#e4f6f1;color:#1a7767}
+.spark{height:42px;background:var(--wash);color:var(--blue)}
+.actions{display:flex;gap:4px}
+.empty{text-align:center;display:grid;justify-items:center;gap:10px;padding:65px 24px;border-top:1px solid var(--line)}
+.empty .art{width:170px;margin:0 0 6px}
+.empty button{margin-top:10px}
+#library.drag,.drop.drag{outline:3px dashed var(--blue);outline-offset:-4px;background:var(--wash)}
+.assistant{display:flex;flex-direction:column;min-height:445px}
+.assistant>div,.assistant>form{padding:20px}
+.assistant h2{font-size:18px}
+#thread{flex:1;border-top:1px solid var(--line);overflow:auto;max-height:55vh}
+#thread p{font-size:14px;white-space:pre-wrap;overflow-wrap:anywhere}
+#thread .question{background:var(--wash);padding:12px;border-radius:12px;margin-bottom:14px}
+#thread button{font-size:13px;margin-top:12px;text-align:left;font-weight:500;overflow-wrap:anywhere;justify-content:flex-start}
+#askForm{border-top:1px solid var(--line)}
+.composer{border:1px solid #ccd1df;border-radius:12px;padding:10px}
+.composer:focus-within{border-color:var(--blue)}
+textarea{resize:vertical;display:block;border:none;padding:3px;font-size:14px;outline:none!important}
+.composer button{padding:8px;margin-left:auto}
+dialog{width:min(480px,94vw);padding:24px;max-height:88dvh;overflow:auto;color:inherit}
+dialog::backdrop{background:#12183160;backdrop-filter:blur(3px)}
+dialog h2{overflow-wrap:anywhere}
+dialog form{margin-top:18px}
+.drop{display:grid;place-items:center;text-align:center;gap:9px;border:2px dashed #caccf1;border-radius:12px;background:#f8f8ff;padding:28px 12px;cursor:pointer;overflow-wrap:anywhere}
+.drop input{width:100%;font-size:13px;background:white}
+.tabs{display:flex;gap:4px;background:var(--bg);padding:4px;border-radius:12px;margin-top:16px}
+.tabs button{flex:1;padding:8px 4px;font-size:13px}
+.tabs .selected{background:white;box-shadow:0 1px 5px #161b4214;color:var(--blue)}
+.person{border-top:1px solid var(--line);padding:14px 0;overflow-wrap:anywhere}
+.person .row{flex-wrap:wrap;gap:6px;margin-top:6px}
+.person button{font-size:13px;padding:6px}
+#toast{position:fixed;bottom:20px;left:50%;transform:translateX(-50%);max-width:90vw;width:max-content;padding:12px 20px;background:var(--ink);color:white;border-radius:12px;z-index:5}
+#invite{margin-bottom:18px;flex-wrap:wrap}
+@media(max-width:1100px){
+ #workspace{grid-template-columns:1fr}aside{flex-direction:row;align-items:center;padding:14px 20px;border-bottom:1px solid var(--line);gap:20px}
+ nav,.profile{display:flex}.profile{margin:0 0 0 auto;border:0;padding:0}.profile .truncate{display:none}nav .count{display:none}
+}
+@media(max-width:850px){
+ .columns{grid-template-columns:1fr}.assistant{min-height:0}.hero{padding:32px}.profile .row{display:none}
+ aside{flex-wrap:wrap;gap:8px}aside .brand{padding:0}nav{order:3;width:100%}nav button{flex:1;justify-content:center;padding:9px}
+}
+@media(max-width:700px){
+ .hero{display:none}.loginCard{display:block;max-width:450px}.sign{padding:32px 24px}.sign .brand{display:flex;margin-bottom:38px}
+ main{padding:22px 14px}h1{font-size:25px}header .primary{padding:10px;gap:6px}.columns{margin-top:18px}
+ .tools{gap:6px;padding:12px}.tools select{max-width:100px}.file{gap:8px;padding:14px 10px}.fileIcon{width:35px;height:40px}
+ .file .icon{padding:6px}.actions{gap:0}.fileInfo small{font-size:11px}.empty{padding:35px 12px}
+ nav button:last-child{flex:1.35}nav button{font-size:12px;gap:6px;padding:9px 3px}dialog{padding:18px}
+}
+@media(max-width:420px){nav .i{display:none}nav button{white-space:nowrap}.tools select{max-width:88px}.tools .icon{padding:4px}.profile .plain{font-size:13px}}
+@media(min-width:1101px){aside{position:sticky;top:0;height:100dvh}.assistant{position:sticky;top:20px}}
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
+<defs>
+<symbol id="i-logo" viewBox="0 0 24 24"><path d="M3 6l9-4 9 4-9 4z M3 11l9 4 9-4 M3 16l9 4 9-4"/></symbol>
+<symbol id="i-eye" viewBox="0 0 24 24"><path d="M2 12Q12 -3 22 12Q12 27 2 12Z M15 12a3 3 0 1 1-6 0a3 3 0 1 1 6 0"/></symbol>
+<symbol id="i-arrow" viewBox="0 0 24 24"><path d="M4 12h16m-6-6 6 6-6 6"/></symbol>
+<symbol id="i-up" viewBox="0 0 24 24"><path d="M12 20V4M5 11l7-7 7 7"/></symbol>
+<symbol id="i-upload" viewBox="0 0 24 24"><path d="M12 16V3M7 8l5-5 5 5M3 15v5h18v-5"/></symbol>
+<symbol id="i-download" viewBox="0 0 24 24"><path d="M12 3v13m-5-5 5 5 5-5M3 16v5h18v-5"/></symbol>
+<symbol id="i-folder" viewBox="0 0 24 24"><path d="M2 6q0-2 2-2h5l3 3h8q2 0 2 2v9q0 2-2 2H4q-2 0-2-2z"/></symbol>
+<symbol id="i-files" viewBox="0 0 24 24"><path d="M6 2h8l5 5v15H6z M14 2v6h5 M9 12h7m-7 4h5"/></symbol>
+<symbol id="i-people" viewBox="0 0 24 24"><path d="M15 21v-2a6 5 0 0 0-12 0v2M13 7a4 4 0 1 1-8 0a4 4 0 1 1 8 0M17 4q6 3 0 7m1 4q4 1 4 6"/></symbol>
+<symbol id="i-exit" viewBox="0 0 24 24"><path d="M10 3H4v18h6M9 12h12m-5-5 5 5-5 5"/></symbol>
+<symbol id="i-close" viewBox="0 0 24 24"><path d="M5 5l14 14M19 5 5 19"/></symbol>
+<symbol id="i-search" viewBox="0 0 24 24"><path d="M17 10a7 7 0 1 1-14 0a7 7 0 1 1 14 0M15 15l6 6"/></symbol>
+<symbol id="i-trash" viewBox="0 0 24 24"><path d="M3 6h18M9 6V3h6v3M5 6l1 15h12l1-15M10 10v7m4-7v7"/></symbol>
+<symbol id="i-spark" viewBox="0 0 24 24"><path d="M10 4Q11 13 19 13Q11 14 10 22Q9 14 1 13Q9 12 10 4ZM19 2v6M16 5h6"/></symbol>
+<symbol id="i-refresh" viewBox="0 0 24 24"><path d="M20 10a8 8 0 1 0-1 7M20 4v6h-6"/></symbol>
+<symbol id="i-link" viewBox="0 0 24 24"><path d="M10 13a5 5 0 0 1 0-7l3-3a5 5 0 0 1 7 7l-2 2M14 11a5 5 0 0 1 0 7l-3 3a5 5 0 0 1-7-7l2-2"/></symbol>
+<symbol id="folderArt" viewBox="0 0 400 300">
+<defs>
+ <linearGradient id="front" x2="0.25" y2="1"><stop stop-color="#cbc8ff"/><stop offset="1" stop-color="#8880f5"/></linearGradient>
+ <linearGradient id="sheet" x2="0.4" y2="1"><stop stop-color="#fff"/><stop offset="1" stop-color="#e1e5ff"/></linearGradient>
+</defs>
+<g fill="none" stroke="#c2bcff" opacity=".65">
+ <circle cx="200" cy="151" r="136" stroke-dasharray="4 8"/>
+ <ellipse cx="200" cy="155" rx="195" ry="78" transform="rotate(-18 200 155)"/>
+</g>
+<ellipse cx="193" cy="261" rx="112" ry="13" fill="#24207c" opacity=".15"/>
+<g transform="rotate(-7 195 168)">
+ <path d="M79 95Q79 82 94 82H147L169 104H292Q308 104 308 119V237H92Z" fill="#312896" stroke="#b6b1ff" stroke-width="2"/>
+ <rect x="149" y="58" width="130" height="157" rx="12" fill="#c5d5ff" transform="rotate(22 214 136)"/>
+ <g transform="rotate(12 192 120)">
+ <rect x="124" y="43" width="135" height="171" rx="12" fill="url(#sheet)"/>
+ <rect x="141" y="62" width="36" height="36" rx="8" fill="#6153ed"/>
+ <path d="M151 87l8-11 5 6 4-4 4 9Z" fill="white"/><circle cx="153" cy="72" r="3" fill="#fff"/>
+ <path d="M190 71h49m-49 13h32m-80 30h95m-95 13h81m-81 13h90" stroke="#cbd1e8" stroke-linecap="round" stroke-width="6"/>
+ </g>
+ <path d="M83 139Q83 126 98 126H162L180 144H311Q326 144 322 160L308 237Q306 251 292 251H109Q95 251 94 237Z" fill="url(#front)" stroke="#dddfff" stroke-width="2"/>
+ <path d="M174 190l26-11 26 11-26 11zM174 201l26 11 26-11M174 212l26 11 26-11" fill="none" stroke="#fff" stroke-width="4" stroke-linejoin="round" stroke-linecap="round"/>
+</g>
+<g transform="translate(309 203) rotate(10)"><rect x="-31" y="-31" width="62" height="62" rx="19" fill="#b8f6e3"/><path d="M-10 -3v-5a10 10 0 1 1 20 0v5" fill="none" stroke="#195e5a" stroke-width="4"/><rect x="-15" y="-4" width="30" height="22" rx="5" fill="#195e5a"/><path d="M0 4v6" stroke="#b8f6e3" stroke-width="4" stroke-linecap="round"/></g>
+<path d="M67 54q2 16 16 17-14 2-16 17-2-15-16-17 14-1 16-17M327 67q2 10 12 12-10 1-12 12-2-11-12-12 10-2 12-12" fill="#fff3a3"/>
+<circle cx="50" cy="205" r="6" fill="#b8f6e3"/><circle cx="278" cy="33" r="4" fill="#dbdaff"/>
+</symbol>
+</svg>
+<section id="auth">
+ <div class="loginCard">
+  <div class="hero">
+   <div class="brand"></div>
+   <svg class="art" aria-hidden="true"><use href="#folderArt"/></svg>
+   <div><h2>Your documents,<br>in one place.</h2><p>Share files with the right people and find answers in the documents you can access.</p></div>
+  </div>
+  <div class="sign">
+   <div class="brand"></div>
+   <p class="notice" id="loginInvite" hidden>Sign in with the email that received the invitation.</p>
+   <h1 id="welcome">Welcome back</h1>
+   <p class="muted" id="subtitle">Sign in to your DocShare workspace.</p>
+   <form id="authForm" class="stack">
+    <label>Email address<input id="email" name="email" type="email" autocomplete="email" placeholder="you@example.com" required></label>
+    <div class="password"><label>Password<input id="pw" name="password" type="password" autocomplete="current-password" minlength="8" placeholder="At least 8 characters" required></label>
+    <button id="reveal" class="icon" type="button" aria-label="Show password" data-icon="eye"></button></div>
+    <p class="error" role="alert" id="authError"></p>
+    <button class="primary"><span id="signLabel">Sign in</span><span data-icon="arrow"></span></button>
+   </form>
+   <div class="row"><span class="muted" id="switchText">New to DocShare?</span><button id="switchMode" class="link">Create account</button></div>
+  </div>
+ </div>
+</section>
+<div id="workspace" hidden>
+ <aside>
+  <div class="brand"></div>
+  <nav aria-label="File views">
+   <button data-view="all" data-icon="folder">All files<span class="count"></span></button>
+   <button data-view="mine" data-icon="files">My files<span class="count"></span></button>
+   <button data-view="shared" data-icon="people">Shared with me<span class="count"></span></button>
+  </nav>
+  <div class="profile"><div class="row"><span class="avatar" id="avatar"></span><span class="truncate" id="account"></span></div>
+  <button id="logout" class="plain" data-icon="exit">Sign out</button></div>
+ </aside>
+ <main>
+  <div class="notice between" id="invite" hidden>You've received a document invitation.<button id="accept">Accept link</button></div>
+  <header class="between"><div><h1 id="heading">All files</h1><p class="muted" id="summary" aria-live="polite"></p></div>
+   <button class="primary" id="upload" data-icon="upload">Upload file</button></header>
+  <div class="columns">
+   <section class="card" id="library" aria-label="File library">
+    <div class="tools row"><div class="search" data-icon="search"><input type="search" id="search" placeholder="Search files" aria-label="Search by filename"></div>
+    <select id="sort" aria-label="Sort files"><option value="new">Newest</option><option value="old">Oldest</option><option value="name">A–Z</option></select>
+    <button id="refresh" class="icon" data-icon="refresh" aria-label="Refresh files" title="Refresh files"></button></div>
+    <div id="list"></div>
+   </section>
+   <section class="card assistant" aria-label="Document questions">
+    <div class="row"><span class="spark" data-icon="spark"></span><div><h2>Ask your files</h2><small>All accessible documents</small></div></div>
+    <div id="thread" aria-live="polite"></div>
+    <form id="askForm">
+     <div class="composer"><textarea id="question" aria-label="Question" placeholder="Ask a question…" rows="2" maxlength="2000" required></textarea>
+      <button class="primary" aria-label="Send question" data-icon="up"></button></div>
+    </form>
+   </section>
+  </div>
+ </main>
+</div>
+<dialog id="modal" aria-labelledby="modalTitle">
+ <div class="between"><h2 id="modalTitle"></h2><button class="icon" id="close" aria-label="Close" data-icon="close"></button></div>
+ <div id="content"></div><p class="error" id="modalError" role="alert"></p>
+</dialog>
+<div id="toast" role="status" hidden></div>
+<script>
+const $=id=>document.getElementById(id)
+function element(tag,cls='',text=''){
+  const el=document.createElement(tag)
+  el.className=cls
+  el.textContent=text
+  return el
+}
+function icon(name){
+  const svg=document.createElementNS('http://www.w3.org/2000/svg','svg')
+  svg.setAttribute('class',name==='folderArt'?'art':'i')
+  svg.setAttribute('aria-hidden','true')
+  const use=document.createElementNS(svg.namespaceURI,'use')
+  use.setAttribute('href','#'+(name==='folderArt'?name:'i-'+name))
+  svg.append(use)
+  return svg
+}
+document.querySelectorAll('[data-icon]').forEach(el=>el.prepend(icon(el.dataset.icon)))
+for(const brand of document.querySelectorAll('.brand')){
+  const logo=element('span','logo')
+  logo.append(icon('logo'))
+  brand.append(logo,'DocShare')
+}
+
+let toastTimer
+function notify(message){
+  $('toast').textContent=message
+  $('toast').hidden=false
+  clearTimeout(toastTimer)
+  toastTimer=setTimeout(()=>$('toast').hidden=true,4500)
+}
+function report(error){
+  if($('modal').open)$('modalError').textContent=error.message
+  else if(!$('auth').hidden)$('authError').textContent=error.message
+  else notify(error.message)
+}
+async function run(button,action){
+  if(button)button.disabled=true
+  $('modalError').textContent=''
+  try{await action()}catch(error){report(error)}
+  finally{if(button)button.disabled=false}
+}
+function button(label,action,cls='',symbol=''){
+  const b=element('button',cls,cls.includes('icon')?'':label)
+  b.type='button'
+  if(symbol)b.prepend(icon(symbol))
+  b.title=label
+  b.setAttribute('aria-label',label)
+  b.onclick=()=>run(b,action)
+  return b
+}
+async function api(path,method='GET',body){
+  const headers={}
+  if(sessionStorage.token)headers.Authorization='Bearer '+sessionStorage.token
+  if(body && !(body instanceof FormData)){
+    headers['Content-Type']='application/json'
+    body=JSON.stringify(body)
+  }
+  const r=await fetch('/api/'+path,{method,body,headers,cache:'no-store'})
+  if(!r.ok){
+    if(r.status===401 && sessionStorage.token){
+      signOut()
+      throw Error('Your session expired. Please sign in again.')
+    }
+    const error=await r.json().catch(()=>({}))
+    throw Error(typeof error.detail==='string'?error.detail:'Check your input and try again.')
+  }
+  return path.endsWith('/download')?r.blob():r.json()
+}
+
+let register=false
+$('switchMode').onclick=()=>{
+  register=!register
+  $('welcome').textContent=register?'Create account':'Welcome back'
+  $('subtitle').textContent=register?'Get started with your own workspace.':'Sign in to your DocShare workspace.'
+  $('signLabel').textContent=register?'Create account':'Sign in'
+  $('switchText').textContent=register?'Already have an account?':'New to DocShare?'
+  $('switchMode').textContent=register?'Sign in':'Create account'
+  $('pw').autocomplete=register?'new-password':'current-password'
+  $('authError').textContent=''
+  $('pw').value=''
+  $('email').focus()
+}
+$('reveal').onclick=()=>{
+  const show=$('pw').type==='password'
+  $('pw').type=show?'text':'password'
+  $('reveal').setAttribute('aria-label',show?'Hide password':'Show password')
+  $('reveal').setAttribute('aria-pressed',show)
+}
+$('authForm').onsubmit=e=>{
+  e.preventDefault()
+  const email=$('email').value.trim()
+  $('authError').textContent=''
+  run(e.submitter,async()=>{
+    const data=await api(register?'register':'login','POST',{email,password:$('pw').value})
+    sessionStorage.token=data.token
+    sessionStorage.email=email
+    $('pw').value=''
+    start()
+  })
+}
+function signOut(){
+  sessionStorage.removeItem('token')
+  sessionStorage.removeItem('email')
+  location.reload()
+}
+$('logout').onclick=signOut
+function invitation(){
+  const active=location.hash.startsWith('#invite=')
+  $('invite').hidden=$('loginInvite').hidden=!active
+}
+window.addEventListener('hashchange',invitation)
+invitation()
+$('accept').onclick=()=>run($('accept'),async()=>{
+  await api('links/accept','POST',{token:location.hash.slice(8)})
+  history.replaceState(null,'','/')
+  invitation()
+  changeView('shared')
+  await refresh()
+  notify('Invitation accepted')
+})
+
+let files=[],view='all',poll,request=0
+const views={all:'All files',mine:'My files',shared:'Shared with me'}
+const inView=(file,key)=>key==='all'||(key==='mine'?file.mine:!file.mine)
+function changeView(key){
+  view=key
+  $('search').value=''
+  render()
+}
+document.querySelectorAll('nav button').forEach(b=>b.onclick=()=>changeView(b.dataset.view))
+$('search').oninput=render
+$('sort').onchange=render
+$('refresh').onclick=()=>run($('refresh'),refresh)
+async function refresh(){
+  const current=++request
+  clearTimeout(poll)
+  const data=await api('files')
+  if(current!==request)return
+  const visible=new Set(data.map(f=>f.id))
+  if(files.some(old=>!visible.has(old.id)))resetThread()
+  files=data
+  render()
+  if(files.some(f=>f.status==='processing'))poll=setTimeout(()=>run(null,refresh),2500)
+}
+function render(){
+  for(const b of document.querySelectorAll('nav button')){
+    const key=b.dataset.view
+    b.classList.toggle('selected',key===view)
+    b.setAttribute('aria-pressed',key===view)
+    b.querySelector('.count').textContent=files.filter(f=>inView(f,key)).length
+  }
+  $('heading').textContent=views[view]
+  const query=$('search').value.trim().toLowerCase()
+  const shown=files.filter(f=>inView(f,view)&&f.name.toLowerCase().includes(query))
+  const order=$('sort').value
+  shown.sort((a,b)=>order==='name'?a.name.localeCompare(b.name):order==='new'?b.id-a.id:a.id-b.id)
+  $('summary').textContent=shown.length+(shown.length===1?' document':' documents')
+  $('list').replaceChildren(...shown.map(fileRow))
+  if(shown.length)return
+  const empty=element('div','empty')
+  const shared=view==='shared'
+  empty.append(icon('folderArt'),element('h3','',query?'No matching files':shared?'No shared files yet':'Add your first document'),
+    element('small','',query?'Try a different filename.':shared?'Files people share with you will appear here.':'Drop a PDF, TXT or MD file here. Up to 10 MB.'))
+  if(query)empty.append(button('Clear search',()=>changeView(view),'link'))
+  else if(!shared)empty.append(button('Choose file',()=>uploadDialog(),'','upload'))
+  $('list').append(empty)
+}
+function fileRow(f){
+  const row=element('div','file')
+  const ext=f.name.split('.').pop().toLowerCase()
+  const info=element('div','fileInfo')
+  const title=element('strong','truncate',f.name)
+  title.title=f.name
+  const status=element('span','badge '+f.status,f.status[0].toUpperCase()+f.status.slice(1))
+  if(f.status==='failed')status.title='Indexing failed. Check that the file contains readable text.'
+  const meta=element('small','',f.mine?'You · ':'Shared · ')
+  meta.append(status)
+  info.append(title,meta)
+  const actions=element('div','actions')
+  actions.append(button('Download '+f.name,()=>download(f),'icon','download'))
+  if(f.mine)actions.append(button('Manage access for '+f.name,()=>manage(f),'icon','people'),
+    button('Delete '+f.name,()=>deleteFile(f),'icon danger','trash'))
+  row.append(element('span','fileIcon '+ext,ext.toUpperCase()),info,actions)
+  return row
+}
+async function download(f){
+  const blob=await api('files/'+f.id+'/download')
+  const a=element('a')
+  a.href=URL.createObjectURL(blob)
+  a.download=f.name
+  a.click()
+  setTimeout(()=>URL.revokeObjectURL(a.href),30000)
+}
+
+function modal(title){
+  $('modalTitle').textContent=title
+  $('modalError').textContent=''
+  $('content').replaceChildren()
+  if(!$('modal').open)$('modal').showModal()
+  return $('content')
+}
+$('close').onclick=()=>$('modal').close()
+function form(label,action,cls='primary'){
+  const box=element('form','stack')
+  box.append(element('button',cls,label))
+  box.onsubmit=e=>{
+    e.preventDefault()
+    run(e.submitter,action)
+  }
+  return box
+}
+function dropTarget(target,receive){
+  target.ondragover=e=>{e.preventDefault();target.classList.add('drag')}
+  target.ondragleave=()=>target.classList.remove('drag')
+  target.ondrop=e=>{
+    e.preventDefault()
+    target.classList.remove('drag')
+    if(e.dataTransfer.files.length===1)receive(e.dataTransfer.files[0])
+    else report(Error('Choose one file at a time.'))
+  }
+}
+dropTarget($('library'),uploadDialog)
+function uploadDialog(initial){
+  const box=modal('Upload file')
+  const input=element('input')
+  input.type='file'
+  input.accept='.pdf,.txt,.md'
+  input.setAttribute('aria-label','Choose document')
+  const drop=element('label','drop')
+  const selected=element('span','','Drop a file or browse')
+  drop.append(icon('upload'),selected,element('small','','PDF, TXT or MD · Maximum 10 MB'),input)
+  let file
+  function select(next){
+    file=next
+    selected.textContent=file?file.name:'Drop a file or browse'
+    $('modalError').textContent=''
+  }
+  input.onchange=()=>select(input.files[0])
+  dropTarget(drop,next=>{input.value='';select(next)})
+  if(initial)select(initial)
+  const upload=form('Upload',async()=>{
+    if(!file)throw Error('Choose a document first.')
+    if(file.size>10000000)throw Error('Choose a file smaller than 10 MB.')
+    const data=new FormData()
+    data.append('file',file)
+    await api('files','POST',data)
+    $('modal').close()
+    changeView('mine')
+    await refresh()
+    notify('File uploaded')
+  })
+  upload.prepend(drop)
+  box.append(upload)
+}
+$('upload').onclick=()=>uploadDialog()
+function deleteFile(f){
+  const box=modal('Delete file?')
+  const remove=form('Delete permanently',async()=>{
+    await api('files/'+f.id,'DELETE')
+    $('modal').close()
+    resetThread()
+    await refresh()
+    notify('File deleted')
+  },'danger')
+  remove.prepend(element('p','',f.name+' will be deleted for everyone. This cannot be undone.'))
+  remove.append(button('Cancel',()=>$('modal').close(),'plain'))
+  box.append(remove)
+}
+function manage(f,tab='people'){
+  const box=modal('Manage access')
+  const name=element('p','truncate muted',f.name)
+  name.title=f.name
+  const tabs=element('div','tabs')
+  for(const [key,label] of Object.entries({people:'Who has access',share:'Share',link:'Create link'})){
+    tabs.append(button(label,()=>manage(f,key),'plain'+(key===tab?' selected':'')))
+  }
+  const body=element('div')
+  box.append(name,tabs,body)
+  const path='files/'+f.id+'/'
+  if(tab==='people'){
+    run(null,async()=>{
+      const people=await api(path+'access')
+      body.append(button('Refresh',()=>manage(f),'plain','refresh'))
+      for(const p of people){
+        const entry=element('div','person')
+        const labels=[]
+        if(p.owner)labels.push('Owner')
+        else if(p.direct)labels.push('Direct access')
+        if(p.expires)labels.push((p.accepted?'Link access':'Pending invitation')+' expires '+new Date(p.expires*1000).toLocaleString())
+        entry.append(element('strong','',p.email),element('div','muted',labels.join(' · ')))
+        const actions=element('div','row')
+        function confirmAccess(action,label){
+          const dialog=modal(label+'?')
+          const confirm=form(label,async()=>{
+            await api(path+action,'POST',{email:p.email})
+            manage(f)
+          },'danger')
+          confirm.prepend(element('p','',p.email+' · '+f.name),
+            element('small','',action==='revoke'?'Both direct access and invitations will be removed.':'Direct access, if any, will remain.'))
+          confirm.append(button('Back',()=>manage(f),'plain'))
+          dialog.append(confirm)
+        }
+        if(p.expires)actions.append(button('Cancel link',()=>confirmAccess('cancel-link','Cancel link')))
+        if(!p.owner&&(p.direct||p.accepted))actions.append(button('Revoke all access',()=>confirmAccess('revoke','Revoke all access'),'danger'))
+        if(actions.childElementCount)entry.append(actions)
+        body.append(entry)
+      }
+    })
+    return
+  }
+  const link=tab==='link'
+  const email=element('input')
+  email.type='email'
+  email.placeholder='name@example.com'
+  email.required=true
+  const recipient=element('label','','Registered recipient email')
+  recipient.append(email)
+  const minutes=element('input')
+  minutes.type='number'
+  minutes.min=1
+  minutes.max=43200
+  minutes.value=1440
+  minutes.required=true
+  const expiry=element('label','','Expires after (minutes)')
+  expiry.append(minutes)
+  const send=form(link?'Create link':'Share file',async()=>{
+    const data={email:email.value.trim()}
+    if(link)data.minutes=Number(minutes.value)
+    const result=await api(path+tab,'POST',data)
+    if(!link){manage(f);return}
+    const output=element('input')
+    output.readOnly=true
+    output.value=location.origin+result.path
+    output.setAttribute('aria-label','Invitation link')
+    const copy=button('Copy link',async()=>{
+      output.select()
+      try{await navigator.clipboard.writeText(output.value);copy.textContent='Copied'}
+      catch{copy.textContent='Select and copy the link above'}
+    },'primary','link')
+    body.className='stack'
+    body.replaceChildren(element('p','notice','Send this link to '+data.email+'. It expires '+new Date(result.expires*1000).toLocaleString()+'.'),output,copy)
+    output.select()
+  })
+  send.prepend(element('small','',link?'Valid for 1 minute to 30 days. Replaces any previous link for this recipient.':'This person can download and ask questions until you revoke access.'))
+  if(link)send.prepend(expiry)
+  send.prepend(recipient)
+  body.append(send)
+  email.focus()
+}
+function resetThread(){
+  const intro=element('p','muted','Ask a question to find matching passages and their sources.')
+  const example='What are the main points?'
+  $('thread').replaceChildren(intro,button(example,()=>{
+    $('question').value=example
+    $('question').focus()
+  }))
+}
+$('question').onkeydown=e=>{
+  if(e.key==='Enter'&&!e.shiftKey&&!e.isComposing){
+    e.preventDefault()
+    if(!$('askForm').querySelector('button').disabled)$('askForm').requestSubmit()
+  }
+}
+$('askForm').onsubmit=e=>{
+  e.preventDefault()
+  const question=$('question').value.trim()
+  if(!question)return
+  const answer=element('p','','Searching your documents…')
+  $('thread').replaceChildren(element('p','question',question),answer)
+  run($('askForm').querySelector('button'),async()=>{
+    try{
+      const result=await api('ask','POST',{question})
+      answer.textContent=result.answer
+      $('question').value=''
+      for(const s of result.sources){
+        $('thread').append(button('['+s.n+'] '+s.name+' · Page '+s.page,()=>download({id:s.file_id,name:s.name}),'','download'))
+      }
+    }catch(error){answer.textContent=error.message}
+  })
+}
+function start(){
+  $('auth').hidden=true
+  $('workspace').hidden=false
+  const email=sessionStorage.email||'My account'
+  $('account').textContent=email
+  $('account').title=email
+  $('avatar').textContent=email[0].toUpperCase()
+  resetThread()
+  run(null,refresh)
+}
+if(sessionStorage.token)start()
+</script>
+</body>
+</html>
