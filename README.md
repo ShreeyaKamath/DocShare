@@ -1,10 +1,16 @@
 # DocShare
 
 [![Tests](https://github.com/ShreeyaKamath/DocShare/actions/workflows/tests.yml/badge.svg)](https://github.com/ShreeyaKamath/DocShare/actions/workflows/tests.yml)
+![Python 3.12](https://img.shields.io/badge/Python-3.12-3776AB?logo=python&logoColor=white)
+![FastAPI](https://img.shields.io/badge/FastAPI-009688?logo=fastapi&logoColor=white)
+![SQLite FTS5](https://img.shields.io/badge/SQLite-FTS5-003B57?logo=sqlite&logoColor=white)
+![FastEmbed](https://img.shields.io/badge/FastEmbed-6046C7)
+![JavaScript](https://img.shields.io/badge/JavaScript-F7DF1E?logo=javascript&logoColor=222222)
+![Docker](https://img.shields.io/badge/Docker-2496ED?logo=docker&logoColor=white)
 
-DocShare is a local file-sharing app with permission-aware search and document Q&A. Upload PDF, TXT, or Markdown files up to 10 MB, share them with registered users, and trace answers back to source passages.
+**DocShare is a self-hosted document sharing and search application.** Users can ask questions across files they own or have permission to read. The same access rules govern downloads, search results, and the sources used to answer questions.
 
-FastAPI serves a plain HTML, CSS, and JavaScript interface. SQLite FTS5 handles keyword search. FastEmbed generates local embeddings with `BAAI/bge-small-en-v1.5`. Hybrid search combines both rankings using reciprocal rank fusion.
+Upload PDF, TXT, or Markdown files up to 10 MB and share them directly or through expiring invitations. Search combines exact keyword matches with semantic similarity to find relevant passages, even when a question uses different wording. By default, DocShare displays those passages with source references. Enable Claude for **retrieval-augmented generation (RAG)** with numbered citations.
 
 ## Quick start
 
@@ -25,7 +31,7 @@ python -m uvicorn app.main:app --reload --no-proxy-headers
 
 Open [DocShare](http://127.0.0.1:8000), create an account, and upload a document. Once its status is **Ready**, ask a question. The first upload or evaluation downloads the embedding model. Scanned PDFs require OCR before upload.
 
-By default, DocShare shows matching passages with citations. To enable Claude, copy `.env.example` to `.env` and set `ANTHROPIC_API_KEY` before starting the server. This sends questions and retrieved passages to Anthropic and may incur charges. Keep `.env` private.
+**Optional Claude integration.** Copy `.env.example` to `.env` and set `ANTHROPIC_API_KEY` before starting the server. This sends questions and retrieved passages to Anthropic and may incur charges. Keep `.env` private.
 
 ## Sharing and access
 
@@ -36,6 +42,18 @@ Open **Manage access** on a file you own to review recipients and invitations.
 - **Cancel link** preserves direct access. **Revoke all access** removes both grants for that recipient.
 
 Downloads and retrieval use the same visibility rule. DocShare rechecks access after retrieval and before returning an answer. Revocation cannot recall downloaded copies. A localhost link works only on the host machine.
+
+## Technology stack
+
+| Component | Technologies | Role |
+| --- | --- | --- |
+| Web interface | HTML, CSS, JavaScript | File library, sharing controls, and document Q&A |
+| API | Python 3.12, FastAPI, Uvicorn | Authentication, login rate limits, and file permissions |
+| Storage | SQLite, FTS5, local filesystem | Account records, access grants, keyword index, and uploaded files |
+| Document processing | pypdf, FastEmbed | PDF text extraction and local embeddings with `BAAI/bge-small-en-v1.5` |
+| Hybrid search | NumPy, SQLite FTS5 | Reciprocal rank fusion of semantic and keyword results |
+| Answer generation | Anthropic Claude API (optional) | Answers grounded in retrieved passages |
+| Testing and deployment | pytest, Docker, GitHub Actions | Permission tests, container builds, and startup checks |
 
 ## Docker
 
