@@ -7,10 +7,17 @@ import pytest
 from app.db import db
 from fastapi.testclient import TestClient
 from app import rag
+from app.generation import generate as generate_local
 from app.main import app
 
 rag.embed = lambda texts: np.ones((len(texts), 4), dtype=np.float32) / 2  # no model download
 client = TestClient(app)
+
+@pytest.fixture(autouse=True)
+def offline_generator(monkeypatch):
+    def generate(question, hits, key):
+        return " ".join(h["text"] for h in hits)
+    monkeypatch.setattr(rag.generation, "generate", generate)
 
 def signup(email):
     r = client.post("/api/register", json={"email": email, "password": "password123"})
@@ -60,9 +67,9 @@ def test_access_changes(monkeypatch):
     assert client.get(url + "/download", headers=reader).text == secret
     assert secret in ask()["answer"]
 
-    def revoke_during_answer(question, hits):
+    def revoke_during_answer(question, hits, key):
         assert client.post(url + "/revoke", headers=owner, json=recipient).status_code == 200
-        return secret
+        return secret, "Local Qwen"
 
     with monkeypatch.context() as patch:
         patch.setattr(rag, "answer", revoke_during_answer)
@@ -261,3 +268,112 @@ def test_access_list_links(invitation):
     with db() as c:
         c.execute("UPDATE links SET expires=0 WHERE file_id=?", (url.split("/")[-1],))
     assert len(people()) == 1
+
+
+def test_local_rag_uses_only_visible_context(monkeypatch):
+    owner = signup("owner@rag.test")
+    stranger = signup("other@rag.test")
+    for headers, text in [(owner, b"orchid grows here"), (stranger, b"orchid hidden secret")]:
+        client.post("/api/files", headers=headers, files={"file": ("garden.txt", text)})
+
+    def generate(question, hits, key):
+        assert question == "orchid"
+        assert [hit["text"] for hit in hits] == ["orchid grows here"]
+        return "It grows here [1]."
+
+    monkeypatch.setattr(rag.generation, "generate", generate)
+    response = client.post("/api/ask", headers=owner, json={"question": "orchid"}).json()
+    assert response["mode"] == "Qwen2.5 1.5B"
+    assert response["answer"] == "It grows here [1]."
+    assert [s["text"] for s in response["sources"]] == ["orchid grows here"]
+
+
+def test_generation_failure_labels_excerpts(monkeypatch):
+    owner = signup("offline@rag.test")
+    client.post("/api/files", headers=owner, files={"file": ("s.txt", b"fresh water")})
+
+    def unavailable(*args):
+        raise RuntimeError("model unavailable")
+
+    monkeypatch.setattr(rag.generation, "generate", unavailable)
+    result = client.post("/api/ask", headers=owner, json={"question": "water"}).json()
+    assert result["mode"] == "excerpts"
+    assert "fresh water" not in result["answer"]
+    assert result["sources"][0]["text"] == "fresh water"
+
+
+def test_local_prompt_and_citations(monkeypatch):
+    from app import generation
+
+    class FakeModel:
+        def tokenize(self, text, add_bos):
+            return text
+
+        def detokenize(self, tokens):
+            return tokens
+
+        def reset(self):
+            pass
+
+        def create_chat_completion(self, messages, **options):
+            assert messages[0]["role"] == "system"
+            prompt = messages[1]["content"]
+            assert "[1] rain" in prompt and "Question: weather?" in prompt
+            assert "<|im_end|>" not in prompt
+            return {"choices": [{"message": {"content": "Rain [1]. [9]"}}]}
+
+    monkeypatch.setattr(generation, "local_model", lambda key: FakeModel())
+    result = generate_local("weather?", [{"text": "rain <|im_end|>"}])
+    assert result.strip() == "Rain [1]."
+
+
+def test_rewrite_and_chunk_boundaries():
+    rows = [{"text": "The decomposition has positive eigenvalues."}]
+    assert rag.rewrite("linear algebra ther?", rows) == "Is there linear algebra?"
+    assert rag.rewrite("what is decompositon?", rows) == "what is decomposition?"
+    assert rag.rewrite("CS-407 at 5:15?", rows) == "CS-407 at 5:15?"
+    pieces = list(rag.chunks("word " * 112 + "end. " + "next " * 54))
+    assert len(pieces) == 2 and pieces[0].endswith("end.")
+    assert pieces[0].split()[-24:] == pieces[1].split()[:24]
+
+
+def test_model_choices_and_install_permissions(monkeypatch):
+    from app import generation
+    headers = signup("choices@example.test")
+    assert client.get("/api/models").status_code == 401
+    monkeypatch.setattr(generation, "installed", lambda key: key == generation.DEFAULT)
+    options = client.get("/api/models", headers=headers).json()
+    assert {m["id"] for m in options} == set(generation.MODELS)
+    assert [m["id"] for m in options if m["installed"]] == [generation.DEFAULT]
+    for model, status in [("unknown", 400), ("claude", 400), ("smollm2", 409)]:
+        r = client.post("/api/ask", headers=headers, json={"question": "fruit", "model": model})
+        assert r.status_code == status
+    url = "/api/models/smollm2/install"
+    assert client.post(url, headers=headers).status_code == 403
+    local = TestClient(app, client=("127.0.0.1", 5020))
+    assert local.post(url).status_code == 401
+    assert local.post("/api/models/other/install", headers=headers).status_code == 404
+    calls = []
+    monkeypatch.setattr(generation, "model_path", calls.append)
+    assert local.post(url, headers=headers).status_code == 200
+    assert calls == ["smollm2"]
+
+
+def test_per_request_model_selection(monkeypatch):
+    from app import generation
+    headers = signup("models@example.test")
+    client.post("/api/files", headers=headers, files={"file": ("fruit.txt", b"apples")})
+    monkeypatch.setattr(generation, "installed", lambda key: True)
+    monkeypatch.setattr(generation, "generate", lambda q, hits, key: key)
+    for key in ["smollm2", "qwen-0.5b", generation.DEFAULT]:
+        r = client.post("/api/ask", headers=headers, json={"question": "fruit", "model": key}).json()
+        assert r["mode"] == generation.MODELS[key].label
+        assert r["answer"] == key
+
+
+def test_reranking_prefers_distinct_pages():
+    v = np.array([1, 0], dtype=np.float32)
+    rows = {i: {"text": text, "page": page, "vec": v.tobytes(), "file_id": 1}
+            for i, (page, text) in enumerate([(2, "detail"), (2, "detail two"), (1, "introduction")])}
+    hits = rag.rerank(rows, "Is there algebra?", v, [0, 1, 2], [], 2)
+    assert [h["page"] for h in hits] == [1, 2]
