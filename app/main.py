@@ -1,4 +1,4 @@
-import hashlib, hmac, math, secrets, sqlite3, time
+import hashlib, hmac, math, os, secrets, sqlite3, time
 from io import BytesIO
 from pypdf import PdfReader
 from pathlib import Path
@@ -7,7 +7,7 @@ load_dotenv()
 from fastapi import BackgroundTasks, Depends, FastAPI, Header, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
-from . import rag
+from . import generation, rag
 from .db import db, DATA, VISIBLE
 
 app = FastAPI(title="DocShare")
@@ -27,6 +27,7 @@ class LinkToken(BaseModel):
 
 class Question(BaseModel):
     question: str = Field(min_length=1, max_length=2000)
+    model: str = generation.DEFAULT
 
 def hashed(pw, salt):
     return hashlib.scrypt(pw.encode(), salt=salt, n=2**14, r=8, p=1)
@@ -224,15 +225,41 @@ def cancel_link(fid: int, x: Email, uid=Depends(user)):
         c.execute("DELETE FROM links WHERE file_id=? AND user_id=?", (fid, target(c, x.email)))
     return {"ok": True}
 
+@app.get("/api/models")
+def models(uid=Depends(user)):
+    options = [{"id": key, "label": spec.label, "size": spec.size,
+                "installed": generation.installed(key)} for key, spec in generation.MODELS.items()]
+    if os.getenv("ANTHROPIC_API_KEY"):
+        options.append({"id": "claude", "label": "Claude (paid, external)", "installed": True})
+    return options
+
+@app.post("/api/models/{key}/install")
+def install_model(key: str, request: Request, uid=Depends(user)):
+    if not request.client or request.client.host not in {"127.0.0.1", "::1"}:
+        raise HTTPException(403, "Ask the server owner to install this model locally.")
+    if key not in generation.MODELS:
+        raise HTTPException(404, "Unknown model")
+    try:
+        generation.model_path(key)
+    except Exception as exc:
+        raise HTTPException(503, "Could not install model. Check the connection and disk space.") from exc
+    return {"installed": True}
+
 @app.post("/api/ask")
 def ask(x: Question, uid=Depends(user)):
-    hits = rag.search(uid, x.question)
-    answer = rag.answer(x.question, hits)
+    cloud = x.model == "claude" and os.getenv("ANTHROPIC_API_KEY")
+    if not cloud and x.model not in generation.MODELS:
+        raise HTTPException(400, "Unknown model")
+    if not cloud and x.model != generation.DEFAULT and not generation.installed(x.model):
+        raise HTTPException(409, "Install this model before asking a question.")
+    hits, question = rag.search(uid, x.question, k=3, include_query=True)
+    answer, mode = rag.answer(question, hits, x.model)
     # A generated answer can mix sources. Discard it all if any access changed.
     if not rag.still_visible(uid, hits):
         return {"answer": "Document access changed. Please ask again.", "sources": []}
-    return {"answer": answer,
-            "sources": [{"n": n, "file_id": h["file_id"], "name": h["name"], "page": h["page"]}
+    return {"answer": answer, "mode": mode,
+            "sources": [{"n": n, "file_id": h["file_id"], "name": h["name"], "page": h["page"],
+                         "text": h["text"]}
                         for n, h in enumerate(hits, 1)]}
 
 @app.get("/")
