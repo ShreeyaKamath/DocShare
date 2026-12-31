@@ -3,7 +3,8 @@ FROM python:3.12-slim
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     DATA_DIR=/app/data \
-    FASTEMBED_CACHE_PATH=/app/models
+    FASTEMBED_CACHE_PATH=/app/models \
+    DOCSHARE_MODEL_DIR=/app/models/llm
 
 WORKDIR /app
 RUN apt-get update && apt-get install -y --no-install-recommends libgomp1 \
