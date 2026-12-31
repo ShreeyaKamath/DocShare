@@ -8,6 +8,12 @@ __pycache__/
 .vscode/
 *.pyc
 *.zip
+*.gguf
+*.onnx
+*.safetensors
+models/
+.cache/
+*.incomplete
 
 # Only the root README belongs in the repository.
 *.[mM][dD]
