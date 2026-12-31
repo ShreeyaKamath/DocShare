@@ -10,7 +10,7 @@
 
 **DocShare is a self-hosted document sharing and search application.** Users can ask questions across files they own or have permission to read. The same access rules govern downloads, search results, and the sources used to answer questions.
 
-Upload PDF, TXT, or Markdown files up to 10 MB and share them directly or through expiring invitations. Search combines exact keyword matches with semantic similarity to find relevant passages, even when a question uses different wording. By default, DocShare displays those passages with source references. Enable Claude for **retrieval-augmented generation (RAG)** with numbered citations.
+Upload PDF, TXT, or Markdown files up to 10 MB and share them directly or through expiring invitations. **Retrieval-augmented generation (RAG)** runs locally by default. DocShare combines keyword and semantic search, then gives the selected model up to three permitted passages to answer each question. No paid API key is required.
 
 ## Quick start
 
@@ -26,12 +26,29 @@ Activate the environment with `.\.venv\Scripts\Activate.ps1` in PowerShell or `s
 
 ```sh
 python -m pip install -r requirements.txt
+python -m app.generation --setup
 python -m uvicorn app.main:app --reload --no-proxy-headers
 ```
 
-Open [DocShare](http://127.0.0.1:8000), create an account, and upload a document. Once its status is **Ready**, ask a question. The first upload or evaluation downloads the embedding model. Scanned PDFs require OCR before upload.
+Open [DocShare](http://127.0.0.1:8000), create an account, and upload a document. Once its status is **Ready**, ask a question. Scanned PDFs require OCR before upload.
 
-**Optional Claude integration.** Copy `.env.example` to `.env` and set `ANTHROPIC_API_KEY` before starting the server. This sends questions and retrieved passages to Anthropic and may incur charges. Keep `.env` private.
+## Local document Q&A
+
+Setup downloads the search model and verifies the default Qwen weights. Choose a model in **Ask your files**. The selection is saved in the current browser tab. On localhost, select **Download** to install an optional model on the server. For remote users, the server owner installs models with the commands below.
+
+| Local model | Download | Install command |
+| --- | ---: | --- |
+| [Qwen2.5 1.5B](https://huggingface.co/Qwen/Qwen2.5-1.5B-Instruct-GGUF) (default) | 1.12 GB | `python -m app.generation qwen-1.5b` |
+| [Qwen2.5 0.5B](https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct-GGUF) | 491 MB | `python -m app.generation qwen-0.5b` |
+| [SmolLM2 1.7B](https://huggingface.co/HuggingFaceTB/SmolLM2-1.7B-Instruct-GGUF) | 1.06 GB | `python -m app.generation smollm2` |
+
+All three use quantized GGUF weights on the CPU. Only one generator is cached at a time. Weights stay outside Git in `data/models`. Set `DOCSHARE_MODEL_DIR` in the shell to use another drive.
+
+New uploads use overlapping chunks that respect sentence boundaries where possible. Search corrects common query mistakes using visible vocabulary, reranks passages with smaller semantic windows, and favors distinct pages. Existing files benefit from reranking without reindexing.
+
+Each question is answered independently. Chat history stays in the current page. Expand **Sources** to check each passage and open its document. Generated answers can contain mistakes. If generation fails, DocShare labels the results as matching passages.
+
+**Optional Claude integration.** Set `ANTHROPIC_API_KEY` in a private `.env` file to make Claude available to signed-in users. Selecting Claude sends questions and retrieved passages to Anthropic and may incur charges.
 
 ## Sharing and access
 
@@ -51,14 +68,15 @@ Downloads and retrieval use the same visibility rule. DocShare rechecks access a
 | API | Python 3.12, FastAPI, Uvicorn | Authentication, login rate limits, and file permissions |
 | Storage | SQLite, FTS5, local filesystem | Account records, access grants, keyword index, and uploaded files |
 | Document processing | pypdf, FastEmbed | PDF text extraction and local embeddings with `BAAI/bge-small-en-v1.5` |
-| Hybrid search | NumPy, SQLite FTS5 | Reciprocal rank fusion of semantic and keyword results |
-| Answer generation | Anthropic Claude API (optional) | Answers grounded in retrieved passages |
+| Hybrid search | NumPy, SQLite FTS5 | Semantic reranking, keyword matching, and page diversity |
+| Answer generation | Qwen2.5, SmolLM2, llama-cpp-python, optional Claude API | Local generation by default, with retrieved sources |
 | Testing and deployment | pytest, Docker, GitHub Actions | Permission tests, container builds, and startup checks |
 
 ## Docker
 
 ```sh
 docker build -t docshare .
+docker run --rm -v docshare-models:/app/models docshare python -m app.generation --setup
 docker run --rm -p 127.0.0.1:8080:8000 -v docshare-data:/app/data -v docshare-models:/app/models docshare
 ```
 
@@ -71,7 +89,7 @@ python -m pytest
 python -m eval.run
 ```
 
-Tests use temporary storage and mocked embeddings. [GitHub Actions](.github/workflows/tests.yml) builds the image, runs pytest offline, and checks server startup.
+Tests use temporary storage and mock the models. [GitHub Actions](.github/workflows/tests.yml) builds the image, runs pytest offline, and checks server startup.
 
 The evaluation uses real embeddings and [24 questions over 12 synthetic documents](eval/data.py). The local run produced these results:
 
@@ -79,6 +97,6 @@ The evaluation uses real embeddings and [24 questions over 12 synthetic document
 | --- | ---: | ---: | ---: |
 | Keyword | 0.67 | 0.79 | 0.72 |
 | Semantic | 0.83 | 1.00 | 0.90 |
-| Hybrid | 0.71 | 0.92 | 0.81 |
+| Hybrid | 0.83 | 1.00 | 0.90 |
 
-Semantic search ranked highest on this small dataset. These scores measure retrieval only. They do not establish answer accuracy or performance on other document collections.
+Hybrid and semantic search tied at the displayed precision on this small dataset. These scores measure retrieval only. They do not establish answer accuracy or performance on other document collections.
