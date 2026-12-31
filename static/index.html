@@ -67,7 +67,7 @@ nav .selected,.selected:hover{background:var(--wash);color:var(--blue)}
 .profile .plain{justify-content:flex-start}
 main{padding:36px clamp(20px,3vw,52px);min-width:0;max-width:1650px;width:100%;margin:0 auto}
 header p{margin-top:6px}
-.columns{display:grid;grid-template-columns:minmax(0,1fr) minmax(300px,31%);align-items:start;gap:22px;margin-top:28px}
+.columns{display:grid;grid-template-columns:minmax(0,1fr) minmax(340px,43%);align-items:start;gap:22px;margin-top:28px}
 .card,dialog{background:white;border:1px solid var(--line);border-radius:17px;box-shadow:0 3px 8px #161b4204;overflow:hidden;min-width:0}
 .tools{padding:18px;gap:12px}
 .search{flex:1;position:relative}
@@ -90,17 +90,36 @@ header p{margin-top:6px}
 .empty .art{width:170px;margin:0 0 6px}
 .empty button{margin-top:10px}
 #library.drag,.drop.drag{outline:3px dashed var(--blue);outline-offset:-4px;background:var(--wash)}
-.assistant{display:flex;flex-direction:column;min-height:445px}
-.assistant>div,.assistant>form{padding:20px}
+.assistant{display:flex;flex-direction:column;height:clamp(355px,calc(100dvh - 185px),820px);position:sticky;top:14px}
+.assistant>div,.assistant>form{padding:15px 18px}
 .assistant h2{font-size:18px}
-#thread{flex:1;border-top:1px solid var(--line);overflow:auto;max-height:55vh}
+#thread{flex:1;min-height:0;border-top:1px solid var(--line);overflow:auto;overscroll-behavior:contain}
+#thread article+article{border-top:1px solid var(--line);padding-top:18px;margin-top:18px}
+#thread summary{cursor:pointer;color:var(--blue);font-weight:600;font-size:13px}
+#thread details{margin-top:12px}
+#thread .passage{padding:10px 12px;border-left:3px solid #c1bfff;background:var(--bg);font-size:13px;margin-top:8px;max-height:185px;overflow:auto}
+#thread .mode{display:block;margin-bottom:6px;font-weight:600;font-size:12px}
+#clearChat{margin-left:auto;font-size:13px}
+.assistant .modelRow{padding:0 18px 12px;flex-wrap:wrap;gap:7px}
+.modelRow label{font-size:12px;color:var(--dim)}
+#modelChoice{flex:1;min-width:135px;padding:6px 9px;font-size:13px}
+#installModel{font-size:12px;padding:6px 9px}
+#modelInfo{width:100%;font-size:12px}
+.fileInfo button{display:block;max-width:100%;padding:0;background:none;border:0;text-align:left}
+.fileInfo button:hover{color:var(--blue);text-decoration:underline}
+#preview{width:min(1040px,96vw);max-height:96dvh;padding:16px}
+#preview h2{font-size:17px}
+#viewer iframe,#viewer pre{width:100%;height:73dvh;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;border:0;background:var(--bg);margin:12px 0}
+#viewer pre{padding:16px}
+#preview .between{margin-bottom:6px}
+#viewer button{margin-left:auto}
 #thread p{font-size:14px;white-space:pre-wrap;overflow-wrap:anywhere}
 #thread .question{background:var(--wash);padding:12px;border-radius:12px;margin-bottom:14px}
 #thread button{font-size:13px;margin-top:12px;text-align:left;font-weight:500;overflow-wrap:anywhere;justify-content:flex-start}
 #askForm{border-top:1px solid var(--line)}
-.composer{border:1px solid #ccd1df;border-radius:12px;padding:10px}
+.composer{border:1px solid #ccd1df;border-radius:12px;padding:8px;display:flex;align-items:center;gap:6px}
 .composer:focus-within{border-color:var(--blue)}
-textarea{resize:vertical;display:block;border:none;padding:3px;font-size:14px;outline:none!important}
+textarea{resize:none;display:block;border:none;padding:3px;font-size:14px;outline:none!important}
 .composer button{padding:8px;margin-left:auto}
 dialog{width:min(480px,94vw);padding:24px;max-height:88dvh;overflow:auto;color:inherit}
 dialog::backdrop{background:#12183160;backdrop-filter:blur(3px)}
@@ -121,7 +140,8 @@ dialog form{margin-top:18px}
  nav,.profile{display:flex}.profile{margin:0 0 0 auto;border:0;padding:0}.profile .truncate{display:none}nav .count{display:none}
 }
 @media(max-width:850px){
- .columns{grid-template-columns:1fr}.assistant{min-height:0}.hero{padding:32px}.profile .row{display:none}
+ .columns{grid-template-columns:1fr}.assistant{position:static;height:clamp(350px,68dvh,600px)}.hero{padding:32px}.profile .row{display:none}
+ #list{max-height:39dvh;overflow:auto}
  aside{flex-wrap:wrap;gap:8px}aside .brand{padding:0}nav{order:3;width:100%}nav button{flex:1;justify-content:center;padding:9px}
 }
 @media(max-width:700px){
@@ -227,7 +247,13 @@ dialog form{margin-top:18px}
     <div id="list"></div>
    </section>
    <section class="card assistant" aria-label="Document questions">
-    <div class="row"><span class="spark" data-icon="spark"></span><div><h2>Ask your files</h2><small>All accessible documents</small></div></div>
+    <div class="row"><span class="spark" data-icon="spark"></span><div><h2>Ask your files</h2><small>All accessible documents</small></div><button class="plain" id="clearChat" hidden>Clear</button></div>
+    <div class="modelRow row">
+     <label for="modelChoice">Model</label>
+     <select id="modelChoice"><option value="qwen-1.5b">Qwen2.5 1.5B</option></select>
+     <button id="installModel" hidden>Download</button>
+     <small id="modelInfo" role="status" hidden></small>
+    </div>
     <div id="thread" aria-live="polite"></div>
     <form id="askForm">
      <div class="composer"><textarea id="question" aria-label="Question" placeholder="Ask a question…" rows="2" maxlength="2000" required></textarea>
@@ -237,6 +263,10 @@ dialog form{margin-top:18px}
   </div>
  </main>
 </div>
+<dialog id="preview" aria-labelledby="previewTitle">
+ <div class="between"><h2 id="previewTitle" class="truncate"></h2><button class="icon" id="closePreview" data-icon="close" aria-label="Close preview"></button></div>
+ <div id="viewer"></div>
+</dialog>
 <dialog id="modal" aria-labelledby="modalTitle">
  <div class="between"><h2 id="modalTitle"></h2><button class="icon" id="close" aria-label="Close" data-icon="close"></button></div>
  <div id="content"></div><p class="error" id="modalError" role="alert"></p>
@@ -344,6 +374,7 @@ $('authForm').onsubmit=e=>{
   })
 }
 function signOut(){
+  sessionStorage.removeItem('model')
   sessionStorage.removeItem('token')
   sessionStorage.removeItem('email')
   location.reload()
@@ -383,7 +414,7 @@ async function refresh(){
   if(current!==request)return
   const visible=new Set(data.map(f=>f.id))
   if(files.some(old=>!visible.has(old.id)))resetThread()
-  files=data
+  files=data.map(f=>({...f,name:displayName(f.name)}))
   render()
   if(files.some(f=>f.status==='processing'))poll=setTimeout(()=>run(null,refresh),2500)
 }
@@ -410,11 +441,15 @@ function render(){
   else if(!shared)empty.append(button('Choose file',()=>uploadDialog(),'','upload'))
   $('list').append(empty)
 }
+function displayName(name){
+  return name.replace(/%20/g,' ')
+}
 function fileRow(f){
   const row=element('div','file')
   const ext=f.name.split('.').pop().toLowerCase()
   const info=element('div','fileInfo')
-  const title=element('strong','truncate',f.name)
+  const title=button(f.name,()=>preview(f),'truncate')
+  title.setAttribute('aria-label','Preview '+f.name)
   title.title=f.name
   const status=element('span','badge '+f.status,f.status[0].toUpperCase()+f.status.slice(1))
   if(f.status==='failed')status.title='Indexing failed. Check that the file contains readable text.'
@@ -427,6 +462,26 @@ function fileRow(f){
     button('Delete '+f.name,()=>deleteFile(f),'icon danger','trash'))
   row.append(element('span','fileIcon '+ext,ext.toUpperCase()),info,actions)
   return row
+}
+let previewUrl
+$('closePreview').onclick=()=>$('preview').close()
+$('preview').onclose=()=>{
+  $('viewer').replaceChildren()
+  if(previewUrl)URL.revokeObjectURL(previewUrl)
+  previewUrl=null
+}
+async function preview(f,page=1){
+  const blob=await api('files/'+f.id+'/download')
+  const pdf=f.name.toLowerCase().endsWith('.pdf')
+  const view=element(pdf?'iframe':'pre')
+  if(pdf){
+    previewUrl=URL.createObjectURL(blob.slice(0,blob.size,'application/pdf'))
+    view.title=f.name
+    view.src=previewUrl+'#page='+page
+  }else view.textContent=await blob.text()
+  $('previewTitle').textContent=f.name
+  $('viewer').replaceChildren(view,button('Download',()=>download(f),'','download'))
+  $('preview').showModal()
 }
 async function download(f){
   const blob=await api('files/'+f.id+'/download')
@@ -592,14 +647,57 @@ function manage(f,tab='people'){
   body.append(send)
   email.focus()
 }
+let models=[]
+function selectedModel(){
+  return models.find(m=>m.id===$('modelChoice').value)
+}
+function modelStatus(){
+  const model=selectedModel()
+  if(!model)return
+  const info=$('modelInfo')
+  $('installModel').hidden=model.installed
+  info.hidden=model.installed&&model.id!=='claude'
+  if(model.id==='claude')info.textContent='Sends questions and passages to Anthropic. Charges may apply.'
+  else if(!model.installed)info.textContent='One-time download on the server. No API key required.'
+  $('askForm').querySelector('button').disabled=!model.installed
+}
+async function loadModels(){
+  models=await api('models')
+  const select=$('modelChoice')
+  select.replaceChildren(...models.map(m=>{
+    const size=m.size>=1e9?(m.size/1e9).toFixed(2)+' GB':Math.round(m.size/1e6)+' MB'
+    return new Option(m.label+(m.size?' · '+(m.installed?'Local':size):''),m.id)
+  }))
+  if(models.some(m=>m.id===sessionStorage.model))select.value=sessionStorage.model
+  modelStatus()
+}
+$('modelChoice').onchange=()=>{
+  sessionStorage.model=$('modelChoice').value
+  modelStatus()
+}
+$('installModel').onclick=()=>run($('installModel'),async()=>{
+  const model=selectedModel()
+  $('modelChoice').disabled=true
+  $('modelInfo').textContent='Downloading and verifying the model. This may take several minutes.'
+  try{
+    await api('models/'+model.id+'/install','POST')
+    await loadModels()
+    notify(model.label+' is ready')
+  }finally{
+    $('modelChoice').disabled=false
+    modelStatus()
+  }
+})
 function resetThread(){
-  const intro=element('p','muted','Ask a question to find matching passages and their sources.')
+  $('clearChat').hidden=true
+  const intro=element('p','muted','Ask a question about your files. Check the answer against the original passages in Sources.')
   const example='What are the main points?'
   $('thread').replaceChildren(intro,button(example,()=>{
     $('question').value=example
     $('question').focus()
   }))
 }
+$('clearChat').onclick=resetThread
 $('question').onkeydown=e=>{
   if(e.key==='Enter'&&!e.shiftKey&&!e.isComposing){
     e.preventDefault()
@@ -609,18 +707,37 @@ $('question').onkeydown=e=>{
 $('askForm').onsubmit=e=>{
   e.preventDefault()
   const question=$('question').value.trim()
-  if(!question)return
-  const answer=element('p','','Searching your documents…')
-  $('thread').replaceChildren(element('p','question',question),answer)
+  if(!question||!selectedModel()?.installed||$('modelChoice').disabled)return
+  const model=$('modelChoice').value
+  $('modelChoice').disabled=true
+  const thread=$('thread')
+  if($('clearChat').hidden)thread.replaceChildren()
+  $('clearChat').hidden=false
+  const turn=element('article')
+  const mode=element('small','mode','Finding sources and generating an answer…')
+  const answer=element('p')
+  turn.append(element('p','question',question),mode,answer)
+  thread.append(turn)
+  thread.scrollTop=thread.scrollHeight
+  $('question').value=''
+  const waiting=setTimeout(()=>mode.textContent='Working on your answer. The first local run may need a model download.',15000)
   run($('askForm').querySelector('button'),async()=>{
     try{
-      const result=await api('ask','POST',{question})
+      const result=await api('ask','POST',{question,model})
+      mode.textContent=result.mode==='excerpts'?'Matching passages':result.mode==='empty'?'':result.mode||''
       answer.textContent=result.answer
-      $('question').value=''
+      if(!result.sources.length)return
+      const sources=element('details')
+      sources.append(element('summary','','Sources ('+result.sources.length+')'))
+      sources.open=result.mode==='excerpts'
       for(const s of result.sources){
-        $('thread').append(button('['+s.n+'] '+s.name+' · Page '+s.page,()=>download({id:s.file_id,name:s.name}),'','download'))
+        const f={id:s.file_id,name:displayName(s.name)}
+        sources.append(button('['+s.n+'] '+f.name+' · Page '+s.page,()=>preview(f,s.page),'','eye'),
+          element('p','passage',s.text))
       }
-    }catch(error){answer.textContent=error.message}
+      turn.append(sources)
+    }catch(error){mode.textContent='';answer.textContent=error.message}
+    finally{$('modelChoice').disabled=false;clearTimeout(waiting);thread.scrollTop=turn.offsetTop-thread.offsetTop}
   })
 }
 function start(){
@@ -631,6 +748,7 @@ function start(){
   $('account').title=email
   $('avatar').textContent=email[0].toUpperCase()
   resetThread()
+  run(null,loadModels)
   run(null,refresh)
 }
 if(sessionStorage.token)start()
