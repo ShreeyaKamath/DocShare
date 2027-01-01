@@ -50,8 +50,32 @@ def db():
 with db() as c:
     c.executescript(SCHEMA)
 
-# The single definition of "who can see a file", used by download AND retrieval.
+    # Upgrade existing databases without changing previously granted access.
+    c.execute("BEGIN IMMEDIATE")
+    for table, columns in {
+        "sessions": {"public_id": "TEXT", "device": "TEXT DEFAULT 'Earlier session'"},
+        "shares": {"can_download": "INTEGER NOT NULL DEFAULT 1", "can_ask": "INTEGER NOT NULL DEFAULT 1"},
+        "links": {"can_download": "INTEGER NOT NULL DEFAULT 1", "can_ask": "INTEGER NOT NULL DEFAULT 1"},
+    }.items():
+        existing = {column["name"] for column in c.execute(f"PRAGMA table_info({table})")}
+        for name, definition in columns.items():
+            if name not in existing:
+                c.execute(f"ALTER TABLE {table} ADD COLUMN {name} {definition}")
+    c.execute("UPDATE sessions SET public_id=hex(randomblob(16)) WHERE public_id IS NULL")
+
+
 ACTIVE = "f.id NOT IN (SELECT file_id FROM trash)"
-VISIBLE = ACTIVE + """ AND (f.owner_id = :u OR f.id IN (SELECT file_id FROM shares WHERE user_id = :u)
-    OR f.id IN (SELECT file_id FROM links WHERE user_id = :u AND accepted = 1
-                AND expires > CAST(strftime('%s','now') AS INTEGER)))"""
+
+
+def access_rule(permission=None):
+    # Each live grant can independently authorize an action.
+    extra = f" AND {permission}=1" if permission else ""
+    return ACTIVE + f""" AND (f.owner_id = :u
+        OR f.id IN (SELECT file_id FROM shares WHERE user_id=:u{extra})
+        OR f.id IN (SELECT file_id FROM links WHERE user_id=:u AND accepted=1{extra}
+                    AND expires > CAST(strftime('%s','now') AS INTEGER)))"""
+
+
+VISIBLE = access_rule()
+DOWNLOAD = access_rule("can_download")
+ASK = access_rule("can_ask")
