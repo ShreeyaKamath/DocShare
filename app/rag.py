@@ -33,6 +33,7 @@ def ingest(file_id, path):
             raise ValueError("no text found")
         vecs = embed([t for _, t in parts])
         with db() as c:
+            c.execute("BEGIN IMMEDIATE")
             if not c.execute("SELECT 1 FROM files WHERE id=?", (file_id,)).fetchone():
                 return  # deleted while processing
             for (page, text), v in zip(parts, vecs):
