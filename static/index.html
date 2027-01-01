@@ -245,6 +245,11 @@ mark{background:#ffe588;color:#272218;border-radius:2px}
  .grid .fileTools .folderName{max-width:145px}
 }
 @media(max-width:550px){.tools{flex-wrap:wrap}.tools .search{flex-basis:100%}.tools select{margin-right:auto}.file.removed{display:flex;flex-wrap:wrap}.removed .fileInfo{min-width:60%}}
+.grant input{width:17px;height:17px;margin:0;accent-color:var(--blue)}
+.grant{gap:18px;flex-wrap:wrap}
+#security{padding:7px}
+#viewer .pager{justify-content:center;flex-wrap:wrap}
+#viewer .pager button{margin:0}
 </style>
 <script>if(localStorage.theme==='dark'||(!localStorage.theme&&matchMedia('(prefers-color-scheme: dark)').matches))document.documentElement.setAttribute('data-dark','')</script>
 </head>
@@ -253,6 +258,7 @@ mark{background:#ffe588;color:#272218;border-radius:2px}
 <defs>
 <symbol id="i-star" viewBox="0 0 24 24"><path d="m12 2 3 6.4 7 .9-5.1 5 1.3 7-6.2-3.4-6.2 3.4 1.3-7-5.1-5 7-.9z"/></symbol>
 <symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 6v6l4 2"/></symbol>
+<symbol id="i-shield" viewBox="0 0 24 24"><path d="M12 2l9 4v5q0 7-9 11-9-4-9-11V6zM8 12l3 3 5-6"/></symbol>
 <symbol id="i-grid" viewBox="0 0 24 24"><path d="M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z"/></symbol>
 <symbol id="i-list" viewBox="0 0 24 24"><path d="M3 5h2m4 0h12M3 12h2m4 0h12M3 19h2m4 0h12"/></symbol>
 <symbol id="i-storage" viewBox="0 0 24 24"><path d="M3 15l3-10h12l3 10v5H3zM3 15h18M7 17.5h1"/></symbol>
@@ -340,6 +346,7 @@ mark{background:#ffe588;color:#272218;border-radius:2px}
    <button id="theme" class="plain" data-icon="moon"><span id="themeLabel">Dark mode</span></button>
   </div>
   <div class="profile"><div class="row"><span class="avatar" id="avatar"></span><span class="truncate" id="account"></span></div>
+  <button id="security" class="icon" aria-label="Account security" title="Account security" data-icon="shield"></button>
   <button id="logout" class="plain" data-icon="exit">Sign out</button></div>
  </aside>
  <main>
@@ -358,7 +365,7 @@ mark{background:#ffe588;color:#272218;border-radius:2px}
     <div id="list"></div>
    </section>
    <section class="card assistant" aria-label="Document questions">
-    <div class="row"><span class="spark" data-icon="spark"></span><div><h2>Ask your files</h2><small id="scope" class="truncate">All accessible documents</small></div></div>
+    <div class="row"><span class="spark" data-icon="spark"></span><div><h2>Ask your files</h2><small id="scope" class="truncate">All files with AI access</small></div></div>
     <div class="row chatBar"><button id="saved" data-icon="clock">Saved chats</button><button class="plain" id="clearChat" hidden>+ New chat</button></div>
     <div class="modelRow row">
      <label for="modelChoice">Model</label>
@@ -454,6 +461,7 @@ async function api(path,method='GET',body,signal){
   }
   if(r.headers.get('content-type')?.includes('ndjson'))return r.body
   if(r.status===204)return null
+  if(path.includes('/pages/'))return {blob:await r.blob(),count:Number(r.headers.get('X-Page-Count'))}
   return path.endsWith('/thumbnail')||path.includes('/download')||path.includes('/citations/')?r.blob():r.json()
 }
 
@@ -494,7 +502,58 @@ function signOut(){
   sessionStorage.removeItem('email')
   location.reload()
 }
-$('logout').onclick=signOut
+async function logout(all=false){
+  await api('logout'+(all?'?everywhere=true':''),'POST')
+  signOut()
+}
+$('logout').onclick=()=>run($('logout'),()=>logout())
+$('security').onclick=()=>run($('security'),accountSecurity)
+async function accountSecurity(){
+  const sessions=await api('sessions')
+  const box=modal('Account security')
+  box.append(element('p','event',sessionStorage.email),button('Change password',changePassword),
+    element('h3','event','Active sessions'),element('small','','Sessions expire 24 hours after sign-in.'))
+  for(const session of sessions){
+    const row=element('div','person')
+    row.append(element('strong','',session.device+(session.current?' · This session':'')),
+      element('div','muted','Signed in '+new Date((session.expires-86400)*1000).toLocaleString()))
+    if(!session.current)row.append(button('End session',async()=>{
+      await api('sessions/'+session.id,'DELETE')
+      await accountSecurity()
+    },'danger'))
+    box.append(row)
+  }
+  box.append(button('Sign out everywhere',()=>{
+    const confirm=modal('Sign out everywhere?')
+    confirm.append(element('p','event','This will end all sessions, including this one.'),
+      button('Sign out on all devices',()=>logout(true),'danger'),button('Cancel',accountSecurity,'plain'))
+  },'danger'))
+}
+function changePassword(){
+  const box=modal('Change password')
+  const fields=['Current password','New password','Confirm new password'].map((label,i)=>{
+    const wrap=element('label','',label)
+    const input=element('input')
+    input.type='password'
+    input.autocomplete=i?'new-password':'current-password'
+    input.required=true
+    input.minLength=8
+    wrap.append(input)
+    return wrap
+  })
+  const save=form('Update password',async()=>{
+    const [current,next,repeat]=fields.map(f=>f.lastChild.value)
+    if(next!==repeat)throw Error('The new passwords do not match.')
+    const data=await api('password','POST',{current,new:next})
+    sessionStorage.token=data.token
+    $('modal').close()
+    save.reset()
+    notify('Password updated. Other sessions ended.')
+  })
+  save.prepend(...fields,element('small','','Use at least 8 characters. Other sessions will be signed out.'))
+  save.append(button('Cancel',accountSecurity,'plain'))
+  box.append(save)
+}
 function invitation(){
   const active=location.hash.startsWith('#invite=')
   $('invite').hidden=$('loginInvite').hidden=!active
@@ -517,7 +576,7 @@ let conversation=null,chatVersion=0
 const selected=new Set()
 function updateScope(){
   const names=files.filter(f=>selected.has(f.id)).map(f=>f.name)
-  $('scope').textContent=names.length===0?'All accessible documents':names.length===1?names[0]:names.length+' selected files'
+  $('scope').textContent=names.length===0?'All files with AI access':names.length===1?names[0]:names.length+' selected files'
   $('scope').title=names.join(', ')
   $('clearSelection').hidden=!names.length
   $('selectionHint').hidden=!!names.length
@@ -615,8 +674,8 @@ async function refresh(){
   clearTimeout(poll)
   const [data,removed]=await Promise.all([api('files'),api('files?trash=true')])
   if(current!==request)return
-  const visible=new Set(data.map(f=>f.id))
-  if(files.some(old=>!visible.has(old.id))){
+  const visible=new Set(data.filter(f=>f.can_ask).map(f=>f.id))
+  if(files.some(old=>old.can_ask&&!visible.has(old.id))){
     for(const id of selected)if(!visible.has(id))selected.delete(id)
     resetThread()
   }
@@ -720,7 +779,7 @@ function fileRow(f){
   const pick=element('input')
   pick.type='checkbox'
   pick.checked=selected.has(f.id)
-  pick.disabled=f.status!=='ready'
+  pick.disabled=!f.can_ask||f.status!=='ready'
   pick.setAttribute('aria-label','Ask about '+f.name)
   pick.onchange=()=>{
     if(pick.checked&&selected.size>=50){pick.checked=false;notify('Choose up to 50 documents.');return}
@@ -734,10 +793,11 @@ function fileRow(f){
   const move=button(f.folder||'Move to folder',()=>moveFile(f),'plain folderName truncate','folder')
   move.title='Move to folder · '+f.name
   tools.append(star,move)
-  if(f.status==='ready')tools.append(button('Summarize',()=>summarize(f),'plain summarize','spark'))
+  if(!f.mine)meta.append(' · '+rights(f.can_download,f.can_ask))
+  if(f.can_ask&&f.status==='ready')tools.append(button('Summarize',()=>summarize(f),'plain summarize','spark'))
   info.append(title,meta,tools)
   const actions=element('div','actions')
-  actions.append(button('Download '+f.name,()=>download(f),'icon','download'))
+  if(f.can_download)actions.append(button('Download '+f.name,()=>download(f),'icon','download'))
   if(f.mine)actions.append(button('Manage access for '+f.name,()=>manage(f),'icon','people'),
     button('Move to Trash '+f.name,()=>deleteFile(f),'icon danger','trash'))
   row.append(pick,element('span','fileIcon '+ext,ext.toUpperCase()))
@@ -758,7 +818,27 @@ $('preview').onclose=()=>{
   if(previewUrl)URL.revokeObjectURL(previewUrl)
   previewUrl=null
 }
+async function pagePreview(f,page){
+  const {blob,count}=await api('files/'+f.id+'/pages/'+page)
+  if(previewUrl)URL.revokeObjectURL(previewUrl)
+  const text=blob.type.startsWith('text/')
+  const view=element(text?'pre':'img')
+  if(text)view.textContent=await blob.text()
+  else{
+    previewUrl=URL.createObjectURL(blob)
+    view.src=previewUrl
+    view.alt=f.name
+  }
+  const controls=element('div','row pager')
+  if(page>1)controls.append(button('Previous',()=>pagePreview(f,page-1)))
+  controls.append(element('small','','Page '+page+' of '+count))
+  if(page<count)controls.append(button('Next',()=>pagePreview(f,page+1)))
+  $('previewTitle').textContent=f.name
+  $('viewer').replaceChildren(view,controls)
+  if(!$('preview').open)$('preview').showModal()
+}
 async function preview(f,page=1){
+  if(!f.can_download)return pagePreview(f,page)
   const blob=await api('files/'+f.id+'/download?preview=true')
   const pdf=f.name.toLowerCase().endsWith('.pdf')
   const image=/\.(png|jpe?g)$/i.test(f.name)
@@ -793,6 +873,9 @@ function modal(title){
   return $('content')
 }
 $('close').onclick=()=>$('modal').close()
+$('modal').onclose=()=>{
+  for(const input of $('content').querySelectorAll('input[type=password]'))input.value=''
+}
 function form(label,action,cls='primary'){
   const box=element('form','stack')
   box.append(element('button',cls,label))
@@ -886,7 +969,10 @@ function deleteFile(f,permanent=false){
   remove.append(button('Cancel',()=>$('modal').close(),'plain'))
   box.append(remove)
 }
-function manage(f,tab='people'){
+function rights(download,ask){
+  return ['Preview',download&&'Download',ask&&'Ask AI'].filter(Boolean).join(' + ')
+}
+function manage(f,tab='people',existing=null){
   const box=modal('Manage access')
   const name=element('p','truncate muted',f.name)
   name.title=f.name
@@ -905,8 +991,8 @@ function manage(f,tab='people'){
         const entry=element('div','person')
         const labels=[]
         if(p.owner)labels.push('Owner')
-        else if(p.direct)labels.push('Direct access')
-        if(p.expires)labels.push((p.accepted?'Link access':'Pending invitation')+' expires '+new Date(p.expires*1000).toLocaleString())
+        else if(p.direct)labels.push('Direct · '+rights(p.can_download,p.can_ask))
+        if(p.expires)labels.push(rights(p.link_download,p.link_ask)+' · '+(p.accepted?'Link access':'Pending invitation')+' expires '+new Date(p.expires*1000).toLocaleString())
         entry.append(element('strong','',p.email),element('div','muted',labels.join(' · ')))
         const actions=element('div','row')
         function confirmAccess(action,label){
@@ -920,6 +1006,7 @@ function manage(f,tab='people'){
           confirm.append(button('Back',()=>manage(f),'plain'))
           dialog.append(confirm)
         }
+        if(p.direct&&!p.owner)actions.append(button('Edit access',()=>manage(f,'share',p)))
         if(p.expires)actions.append(button('Cancel link',()=>confirmAccess('cancel-link','Cancel link')))
         if(!p.owner&&(p.direct||p.accepted))actions.append(button('Revoke all access',()=>confirmAccess('revoke','Revoke all access'),'danger'))
         if(actions.childElementCount)entry.append(actions)
@@ -943,8 +1030,24 @@ function manage(f,tab='people'){
   minutes.required=true
   const expiry=element('label','','Expires after (minutes)')
   expiry.append(minutes)
-  const send=form(link?'Create link':'Share file',async()=>{
-    const data={email:email.value.trim()}
+  const permissions=element('div','row grant')
+  function option(label,checked){
+    const wrap=element('label','row',label)
+    const input=element('input')
+    input.type='checkbox'
+    input.checked=checked
+    wrap.prepend(input)
+    permissions.append(wrap)
+    return input
+  }
+  if(existing){
+    email.value=existing.email
+    email.readOnly=true
+  }
+  const download=option('Download',existing?.can_download??true)
+  const ask=option('Ask AI',existing?.can_ask??true)
+  const send=form(link?'Create link':existing?'Save access':'Share file',async()=>{
+    const data={email:email.value.trim(),can_download:download.checked,can_ask:ask.checked}
     if(link)data.minutes=Number(minutes.value)
     const result=await api(path+tab,'POST',data)
     if(!link){manage(f);return}
@@ -961,7 +1064,8 @@ function manage(f,tab='people'){
     body.replaceChildren(element('p','notice','Send this link to '+data.email+'. It expires '+new Date(result.expires*1000).toLocaleString()+'.'),output,copy)
     output.select()
   })
-  send.prepend(element('small','',link?'Valid for 1 minute to 30 days. Replaces any previous link for this recipient.':'This person can download and ask questions until you revoke access.'))
+  send.prepend(permissions,element('small','','Preview is always included. People can copy visible content. Permissions from active links and direct shares combine.'),
+    element('small','',link?'Replaces the previous invitation for this recipient.':'Updates direct permissions until revoked.'))
   if(link)send.prepend(expiry)
   send.prepend(recipient)
   body.append(send)
@@ -1032,7 +1136,8 @@ async function openCitation(s){
   const excerpt=element('div','evidence')
   let notice='Cited passage'
   let marked=null
-  if(/\.(txt|md)$/i.test(name)){
+  const source=files.find(f=>f.id===s.file_id)
+  if(/\.(txt|md)$/i.test(name)&&source?.can_download){
     const file=await api(path+'/download?preview=true')
     const text=(await file.text()).replace(/\s+/g,' ').trim()
     const pos=text.indexOf(s.text)
@@ -1040,7 +1145,7 @@ async function openCitation(s){
       excerpt.append(text.slice(Math.max(0,pos-160),pos),element('mark','',s.text),
         text.slice(pos+s.text.length,pos+s.text.length+160))
     }
-  }else{
+  }else if(!/\.(txt|md)$/i.test(name)){
     const blob=await api(path+'/citations/'+s.chunk_id)
     if(blob){
       marked=element('div','highlightPage')
@@ -1056,10 +1161,10 @@ async function openCitation(s){
   $('previewTitle').textContent=name+' · Page '+s.page
   viewer.replaceChildren(element('small','',notice))
   if(marked)viewer.append(marked)
-  viewer.append(excerpt,button('Open original',async()=>{
+  viewer.append(excerpt,button(source?.can_download?'Open original':'Preview',async()=>{
     if(previewUrl)URL.revokeObjectURL(previewUrl)
     previewUrl=null
-    await preview({id:s.file_id,name},s.page)
+    await preview(source||{id:s.file_id,name},s.page)
   },'','eye'))
   $('preview').showModal()
   excerpt.querySelector('mark').scrollIntoView({block:'nearest'})
