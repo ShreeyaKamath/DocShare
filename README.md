@@ -10,7 +10,7 @@
 
 **DocShare is a self-hosted document sharing and search application.** Users can ask questions across files they own or have permission to read. The same access rules govern downloads, search results, and the sources used to answer questions.
 
-Upload PDFs, text, Markdown, PNG, or JPEG files up to 10 MB and share them directly or through expiring invitations. **Retrieval-augmented generation (RAG)** runs locally by default. DocShare combines keyword and semantic search, then gives the selected model up to three permitted passages to answer each question. No paid API key is required.
+Upload PDFs, text, Markdown, PNG, or JPEG files up to 10 MB and share them directly or through expiring invitations. **Retrieval-augmented generation (RAG)** runs locally by default. DocShare combines keyword and semantic search to answer questions from up to three permitted passages. No paid API key is required.
 
 ## Quick start
 
@@ -54,7 +54,14 @@ All three use quantized GGUF weights on the CPU. Only one generator is cached at
 
 New uploads use overlapping chunks that respect sentence boundaries where possible. Search corrects common query mistakes using visible vocabulary, reranks passages with smaller semantic windows, and favors distinct pages. Existing files benefit from reranking without reindexing.
 
-Follow-ups use up to two recent turns for context. Changing the selection or model, reloading the page, or choosing **Clear** starts a new conversation. Context is held in server memory for up to 30 minutes, with a 256-entry limit. It is bound to the account, selection, and model. DocShare checks access to past sources before reusing context. Expand **Sources** to check each passage. Generated answers can contain mistakes.
+### Working with answers
+
+- **Streaming.** Answers appear progressively. Choose **Stop** to interrupt generation. DocShare checks file access before sending each update. Text already delivered cannot be recalled.
+- **Saved chats.** Completed exchanges are stored in SQLite, including questions, answers, and references to the source passages. Use **Saved chats** to resume or delete a conversation after signing back in. **New chat** starts fresh without deleting history. Follow-ups use the two most recent turns from the same account, model, and selection.
+- **Summaries.** Choose **Summarize** on a ready file to start a conversation about it. Longer files are sampled at up to six positions in reading order, so a summary may omit details.
+- **Citations.** Click a numbered citation or open **Sources** to inspect the supporting passage. PDF pages and scans show an overlay when the text matches uniquely. When alignment fails, DocShare shows the extracted passage with a link to the original. A highlight identifies the retrieved passage, not proof that every claim is correct.
+
+If any contributing file becomes inaccessible, the conversation is hidden and its history is excluded from future answers. Deleting a file removes conversations that depend on it. Saved messages are stored as plain text in the local database. Protect the data directory and any backups accordingly.
 
 **Optional Claude integration.** Set `ANTHROPIC_API_KEY` in a private `.env` file to make Claude available to signed-in users. Selecting Claude sends questions and retrieved passages to Anthropic and may incur charges.
 
