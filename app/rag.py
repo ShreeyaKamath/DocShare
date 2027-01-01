@@ -4,7 +4,7 @@ from difflib import get_close_matches
 from functools import lru_cache
 import numpy as np
 from pypdf import PdfReader
-from .db import db, DATA, VISIBLE
+from .db import db, DATA, ASK
 
 @lru_cache
 def model():
@@ -51,7 +51,7 @@ def still_visible(user_id, hits):
     if not ids:
         return True
     with db() as c:
-        rows = c.execute(f"SELECT f.id FROM files f WHERE {VISIBLE}", {"u": user_id})
+        rows = c.execute(f"SELECT f.id FROM files f WHERE {ASK}", {"u": user_id})
         return ids.issubset(row[0] for row in rows)
 
 STOP = set("a an the this that is are there does do did how i can have my in to on from for with of it be what which where who when why files file document documents about me please explain tell cover covers".split())
@@ -152,7 +152,7 @@ def search(user_id, question, k=5, mode="hybrid", include_query=False, file_ids=
             params.update({f"id{i}": fid for i, fid in enumerate(file_ids)})
             scope = " AND f.id IN (" + ",".join(f":id{i}" for i in range(len(file_ids))) + ")"
         rows = c.execute(f"""SELECT c.*, f.name FROM chunks c JOIN files f ON f.id=c.file_id
-                             WHERE {VISIBLE}{scope} ORDER BY c.id""", params).fetchall()
+                             WHERE {ASK}{scope} ORDER BY c.id""", params).fetchall()
         if not rows:
             return ([], question) if include_query else []
         allowed = {r["id"]: r for r in rows}
@@ -195,7 +195,7 @@ def summary_passages(uid, fid):
     """Sample in reading order, including both ends of a long document."""
     with db() as c:
         rows = c.execute(f"""SELECT c.id,c.file_id,c.page,c.text,f.name FROM chunks c
-            JOIN files f ON c.file_id=f.id WHERE f.id=:fid AND {VISIBLE}
+            JOIN files f ON c.file_id=f.id WHERE f.id=:fid AND {ASK}
             ORDER BY c.page,c.id""", {"fid": fid, "u": uid}).fetchall()
     if len(rows) <= 6:
         return rows
