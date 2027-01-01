@@ -50,21 +50,29 @@ def read_page(path, index):
 
 
 def thumbnail_bytes(path):
-    """Render a small preview without persisting another copy of the upload."""
+    return render_preview(path, 1, 480)[0]
+
+
+def render_preview(path, number, size):
+    """Return one rendered page and the total page count."""
+    count = 1
     if path.suffix == ".pdf":
         import pypdfium2 as pdfium
         with lock, pdfium.PdfDocument(path) as pdf:
-            page = pdf[0]
-            bitmap = page.render(scale=480 / max(page.get_size()))
+            count = len(pdf)
+            page = pdf[number-1]
+            bitmap = page.render(scale=size / max(page.get_size()))
             try:
                 image = bitmap.to_pil().convert("RGB")
             finally:
                 bitmap.close()
                 page.close()
     else:
+        if number != 1:
+            raise ValueError
         with Image.open(path) as original:
-            original.thumbnail((480, 480))
+            original.thumbnail((size, size))
             image = ImageOps.exif_transpose(original).convert("RGB")
     output = BytesIO()
     image.save(output, "JPEG", quality=82)
-    return output.getvalue()
+    return output.getvalue(), count
