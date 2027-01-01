@@ -42,7 +42,7 @@ def ingest(file_id, path):
                 c.execute("INSERT INTO chunks_fts(rowid,text) VALUES(?,?)", (cur.lastrowid, text))
             c.execute("UPDATE files SET status='ready' WHERE id=?", (file_id,))
     except Exception as e:
-        print("ingest failed:", e)
+        logging.warning("Document indexing failed (%s)", type(e).__name__)
         with db() as c:
             c.execute("UPDATE files SET status='failed' WHERE id=?", (file_id,))
 
