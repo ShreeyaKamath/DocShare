@@ -7,7 +7,7 @@ load_dotenv()
 from fastapi import BackgroundTasks, Depends, FastAPI, Header, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
-from . import generation, rag
+from . import generation, memory, rag
 from .db import db, DATA, VISIBLE
 
 app = FastAPI(title="DocShare")
@@ -28,6 +28,16 @@ class LinkToken(BaseModel):
 class Question(BaseModel):
     question: str = Field(min_length=1, max_length=2000)
     model: str = generation.DEFAULT
+    file_ids: list[int] | None = Field(default=None, min_length=1, max_length=50)
+    conversation: str | None = Field(default=None, max_length=64)
+
+class Organization(BaseModel):
+    folder: str = Field(default="", max_length=60)
+    favorite: bool = False
+
+def record(c, uid, fid, action):
+    c.execute("INSERT INTO activity(actor,file_id,action,created) VALUES(?,?,?,?)",
+              (uid, fid, action, int(time.time())))
 
 def hashed(pw, salt):
     return hashlib.scrypt(pw.encode(), salt=salt, n=2**14, r=8, p=1)
@@ -93,16 +103,43 @@ def login(x: Creds, request: Request):
 @app.get("/api/files")
 def files(uid=Depends(user)):
     with db() as c:
-        rows = c.execute(f"SELECT f.id,f.name,f.status,f.owner_id=:u AS mine FROM files f WHERE {VISIBLE}",
+        rows = c.execute(f"""SELECT f.id,f.name,f.status,f.owner_id=:u AS mine,
+                coalesce(o.folder,'') AS folder, coalesce(o.favorite,0) AS favorite
+                FROM files f LEFT JOIN organization o ON o.file_id=f.id AND o.user_id=:u
+                WHERE {VISIBLE}""",
                          {"u": uid}).fetchall()
+    result = []
+    for r in rows:
+        try:
+            size = disk_path(r).stat().st_size
+        except FileNotFoundError:
+            size = 0
+        result.append(dict(r, size=size))
+    return result
+
+@app.put("/api/files/{fid}/organization")
+def organize(fid: int, x: Organization, uid=Depends(user)):
+    with db() as c:
+        get_file(c, fid, uid)
+        c.execute("INSERT OR REPLACE INTO organization VALUES(?,?,?,?)",
+                  (uid, fid, x.folder.strip(), x.favorite))
+    return {"ok": True}
+
+@app.get("/api/activity")
+def activity(uid=Depends(user)):
+    with db() as c:
+        rows = c.execute(f"""SELECT a.action,a.created,f.name,u.email AS actor
+            FROM activity a JOIN files f ON f.id=a.file_id JOIN users u ON u.id=a.actor
+            WHERE (a.actor=:u OR f.owner_id=:u) AND {VISIBLE}
+            ORDER BY a.id DESC LIMIT 100""", {"u": uid}).fetchall()
     return [dict(r) for r in rows]
 
 @app.post("/api/files")
 def upload(file: UploadFile, bg: BackgroundTasks, uid=Depends(user)):
     name = Path(file.filename or "").name
     ext = Path(name).suffix.lower()
-    if ext not in {".pdf", ".txt", ".md"}:
-        raise HTTPException(400, "Upload a PDF, TXT or MD file")
+    if ext not in {".pdf", ".txt", ".md", ".png", ".jpg", ".jpeg"}:
+        raise HTTPException(400, "Upload a PDF, TXT, MD, PNG or JPEG file")
     body = file.file.read(10_000_001)
     if len(body) > 10_000_000:
         raise HTTPException(413, "File is larger than 10 MB")
@@ -113,6 +150,12 @@ def upload(file: UploadFile, bg: BackgroundTasks, uid=Depends(user)):
                 raise ValueError
         except Exception as exc:
             raise HTTPException(400, "Upload a valid, unencrypted PDF with pages") from exc
+    elif ext in {".png", ".jpg", ".jpeg"}:
+        from .ocr import validate_image
+        try:
+            validate_image(body, ext)
+        except Exception as exc:
+            raise HTTPException(400, "Use a valid PNG or JPEG up to 16 megapixels.") from exc
     else:
         try:
             text = body.decode("utf-8-sig")
@@ -122,8 +165,9 @@ def upload(file: UploadFile, bg: BackgroundTasks, uid=Depends(user)):
             raise HTTPException(400, "Upload a nonempty text document")
     with db() as c:
         fid = c.execute("INSERT INTO files(owner_id,name) VALUES(?,?)", (uid, name)).lastrowid
-    path = DATA / "files" / f"{fid}{ext}"
-    path.write_bytes(body)
+        path = DATA / "files" / f"{fid}{ext}"
+        path.write_bytes(body)
+        record(c, uid, fid, "Uploaded")
     bg.add_task(rag.ingest, fid, path)
     return {"id": fid}
 
@@ -138,15 +182,18 @@ def disk_path(f):
     return DATA / "files" / f"{f['id']}{Path(f['name']).suffix.lower()}"
 
 @app.get("/api/files/{fid}/download")
-def download(fid: int, uid=Depends(user)):
+def download(fid: int, preview: bool = False, uid=Depends(user)):
     with db() as c:
         f = get_file(c, fid, uid)
+        record(c, uid, fid, "Previewed" if preview else "Downloaded")
     return FileResponse(disk_path(f), filename=f["name"], headers={"Cache-Control": "private, no-store"})
 
 @app.delete("/api/files/{fid}")
 def delete(fid: int, uid=Depends(user)):
     with db() as c:
         f = get_file(c, fid, uid, owner=True)
+        c.execute("DELETE FROM organization WHERE file_id=?", (fid,))
+        c.execute("DELETE FROM activity WHERE file_id=?", (fid,))
         c.execute("DELETE FROM chunks_fts WHERE rowid IN (SELECT id FROM chunks WHERE file_id=?)", (fid,))
         for table, col in (("chunks", "file_id"), ("shares", "file_id"), ("links", "file_id"), ("files", "id")):
             c.execute(f"DELETE FROM {table} WHERE {col}=?", (fid,))
@@ -180,6 +227,7 @@ def share(fid: int, x: Email, uid=Depends(user)):
     with db() as c:
         get_file(c, fid, uid, owner=True)
         c.execute("INSERT OR IGNORE INTO shares VALUES(?,?)", (fid, target(c, x.email)))
+        record(c, uid, fid, "Shared")
     return {"ok": True}
 
 @app.post("/api/files/{fid}/revoke")
@@ -189,6 +237,7 @@ def revoke(fid: int, x: Email, uid=Depends(user)):
         recipient = target(c, x.email)
         c.execute("DELETE FROM shares WHERE file_id=? AND user_id=?", (fid, recipient))
         c.execute("DELETE FROM links WHERE file_id=? AND user_id=?", (fid, recipient))
+        record(c, uid, fid, "Revoked access")
     return {"ok": True}
 
 def link_digest(token):
@@ -206,6 +255,7 @@ def create_link(fid: int, x: LinkInvite, uid=Depends(user)):
         expires = int(time.time()) + 60 * x.minutes
         c.execute("INSERT OR REPLACE INTO links(file_id,user_id,digest,expires) VALUES(?,?,?,?)",
                   (fid, recipient, link_digest(token), expires))
+        record(c, uid, fid, "Created invitation")
     return {"path": "/#invite=" + token, "expires": expires}
 
 @app.post("/api/links/accept")
@@ -216,6 +266,8 @@ def accept_link(x: LinkToken, uid=Depends(user)):
                            (link_digest(x.token), uid))
         if not result.rowcount:
             raise HTTPException(404, "Link unavailable. Check your account or ask for a new link.")
+        fid = c.execute("SELECT file_id FROM links WHERE digest=?", (link_digest(x.token),)).fetchone()[0]
+        record(c, uid, fid, "Accepted invitation")
     return {"ok": True}
 
 @app.post("/api/files/{fid}/cancel-link")
@@ -223,6 +275,7 @@ def cancel_link(fid: int, x: Email, uid=Depends(user)):
     with db() as c:
         get_file(c, fid, uid, owner=True)
         c.execute("DELETE FROM links WHERE file_id=? AND user_id=?", (fid, target(c, x.email)))
+        record(c, uid, fid, "Canceled invitation")
     return {"ok": True}
 
 @app.get("/api/models")
@@ -252,12 +305,30 @@ def ask(x: Question, uid=Depends(user)):
         raise HTTPException(400, "Unknown model")
     if not cloud and x.model != generation.DEFAULT and not generation.installed(x.model):
         raise HTTPException(409, "Install this model before asking a question.")
-    hits, question = rag.search(uid, x.question, k=3, include_query=True)
+    ids = sorted(set(x.file_ids or []))
+    if ids:
+        with db() as c:
+            for fid in ids:
+                get_file(c, fid, uid)
+    scope = (uid, tuple(ids), x.model)
+    turns = memory.load(x.conversation, scope)
+    query = x.question
+    if turns:
+        query += " " + turns[-1][0]
+    hits, question = rag.search(uid, query, k=3, include_query=True, file_ids=ids or None)
+    if turns:
+        if not memory.visible(uid, turns):
+            return {"answer": "Access changed. Please ask again.", "sources": []}
+        history = "\n".join(f"Earlier question: {q[:180]}\nEarlier reply: {a[:230]}" for q, a, _ in turns)
+        question = (f"Background for resolving pronouns only:\n{history}\n"
+                    "Answer only the new question below, using the numbered passages. "
+                    "Do not repeat the earlier reply.\nNew question: " + x.question)
     answer, mode = rag.answer(question, hits, x.model)
     # A generated answer can mix sources. Discard it all if any access changed.
-    if not rag.still_visible(uid, hits):
+    if not rag.still_visible(uid, hits) or not memory.visible(uid, turns):
         return {"answer": "Document access changed. Please ask again.", "sources": []}
-    return {"answer": answer, "mode": mode,
+    token = memory.remember(scope, turns, x.question, answer, hits) if hits else None
+    return {"answer": answer, "mode": mode, "conversation": token,
             "sources": [{"n": n, "file_id": h["file_id"], "name": h["name"], "page": h["page"],
                          "text": h["text"]}
                         for n, h in enumerate(hits, 1)]}
