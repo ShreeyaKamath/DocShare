@@ -457,6 +457,9 @@ def test_image_validation_and_ocr(monkeypatch):
         fid = send("scan." + fmt.lower(), stream.getvalue()).json()["id"]
         r = client.post("/api/ask", headers=headers, json={"question": "bird", "file_ids": [fid]})
         assert r.json()["sources"][0]["text"] == "blue jay"
+        preview = client.get(f"/api/files/{fid}/thumbnail", headers=headers)
+        assert preview.headers["content-type"] == "image/jpeg"
+        assert max(Image.open(BytesIO(preview.content)).size) <= 480
 
 
 def test_answer_evaluation_checks_source_identity():
@@ -588,3 +591,56 @@ def test_summary_samples_beginning_and_end(invitation):
     hits = rag.summary_passages(uid, fid)
     assert len(hits) == 6 and hits[0]["page"] == 1 and hits[-1]["page"] == 12
     assert not rag.summary_passages(-1, fid)
+
+
+def test_trash_and_private_restore(invitation):
+    owner, reader, recipient, url = invitation
+    fid = int(url.split("/")[-1])
+    assert client.get(url + "/thumbnail", headers=reader).status_code == 404
+    link = issue(owner, recipient, url)
+    client.post(url + "/share", headers=owner, json=recipient)
+    preview = client.get(url + "/thumbnail", headers=reader)
+    assert preview.text == "purple iris" and "no-store" in preview.headers["cache-control"]
+    assert client.post(url + "/trash", headers=reader).status_code == 404
+    question = {"question": "purple iris"}
+    def chat(headers):
+        result = client.post("/api/ask", headers=headers, json=question).json()
+        assert result["sources"][0]["file_id"] == fid
+        return "/api/chats/" + result["conversation"]
+
+    mine, shared = chat(owner), chat(reader)
+    assert client.post(url + "/trash", headers=owner).status_code == 200
+    assert client.get("/api/files?trash=true", headers=owner).json()[0]["id"] == fid
+    assert not client.get("/api/files?trash=true", headers=reader).json()
+    for headers, path in [(owner, mine), (reader, shared)]:
+        assert not client.get("/api/files", headers=headers).json()
+        assert client.get(path, headers=headers).status_code == 404
+        for suffix in ("/download", "/thumbnail", "/access"):
+            assert client.get(url + suffix, headers=headers).status_code == 404
+        assert not client.post("/api/ask", headers=headers, json=question).json()["sources"]
+    assert client.post(url + "/share", headers=owner, json=recipient).status_code == 404
+    assert client.post(url + "/restore", headers=reader).status_code == 404
+    assert client.delete(url + "?from_trash=true", headers=reader).status_code == 404
+    assert client.post(url + "/restore", headers=owner).status_code == 200
+    assert client.delete(url + "?from_trash=true", headers=owner).status_code == 404
+    assert client.get(mine, headers=owner).status_code == 200
+    assert client.get(shared, headers=reader).status_code == 404
+    assert client.get(url + "/thumbnail", headers=reader).status_code == 404
+    assert client.post("/api/links/accept", headers=reader, json=link).status_code == 404
+    assert client.get(url + "/download", headers=owner).content == b"purple iris"
+    chat(owner)
+
+
+def test_permanent_removal_from_trash(invitation):
+    from app.db import DATA
+    owner, _, _, url = invitation
+    fid = int(url.split("/")[-1])
+    path = DATA / "files" / f"{fid}.txt"
+    assert path.exists()
+    assert client.post(url + "/trash", headers=owner).status_code == 200
+    assert client.delete(url + "?from_trash=true", headers=owner).status_code == 200
+    assert not path.exists()
+    assert not client.get("/api/files?trash=true", headers=owner).json()
+    assert client.post(url + "/restore", headers=owner).status_code == 404
+    with db() as c:
+        assert not c.execute("SELECT id FROM chunks WHERE file_id=?", (fid,)).fetchone()
