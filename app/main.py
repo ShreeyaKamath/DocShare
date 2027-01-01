@@ -1,16 +1,29 @@
-import hashlib, hmac, math, os, secrets, sqlite3, time
+import hashlib, hmac, json, logging, math, os, secrets, sqlite3, time
+from contextlib import closing
 from io import BytesIO
 from pypdf import PdfReader
 from pathlib import Path
 from dotenv import load_dotenv
 load_dotenv()
 from fastapi import BackgroundTasks, Depends, FastAPI, Header, HTTPException, Request, UploadFile
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, StreamingResponse, Response
 from pydantic import BaseModel, Field
 from . import generation, memory, rag
 from .db import db, DATA, VISIBLE
 
 app = FastAPI(title="DocShare")
+
+
+class AnswerStream(StreamingResponse):
+    """Release the local model lock even if the client closes mid-answer."""
+    def __init__(self, events):
+        self.events = events
+        super().__init__(events, media_type="application/x-ndjson",
+                         headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"})
+
+    async def __call__(self, scope, receive, send):
+        with closing(self.events):
+            await super().__call__(scope, receive, send)
 
 class Creds(BaseModel):
     email: str = Field(min_length=3)
@@ -30,6 +43,8 @@ class Question(BaseModel):
     model: str = generation.DEFAULT
     file_ids: list[int] | None = Field(default=None, min_length=1, max_length=50)
     conversation: str | None = Field(default=None, max_length=64)
+    summary: bool = False
+    stream: bool = False
 
 class Organization(BaseModel):
     folder: str = Field(default="", max_length=60)
@@ -188,10 +203,33 @@ def download(fid: int, preview: bool = False, uid=Depends(user)):
         record(c, uid, fid, "Previewed" if preview else "Downloaded")
     return FileResponse(disk_path(f), filename=f["name"], headers={"Cache-Control": "private, no-store"})
 
+@app.get("/api/files/{fid}/citations/{cid}")
+def citation(fid: int, cid: int, uid=Depends(user)):
+    from .highlight import render
+    with db() as c:
+        file = get_file(c, fid, uid)
+        chunk = c.execute("SELECT * FROM chunks WHERE file_id=? AND id=?", (fid, cid)).fetchone()
+        if not chunk:
+            raise HTTPException(404, "Passage not found")
+    path = disk_path(file)
+    if path.suffix in {".txt", ".md"}:
+        return Response(status_code=204)
+    try:
+        image = render(path, chunk["page"], chunk["text"])
+    except Exception as exc:
+        logging.warning("Could not align citation (%s)", type(exc).__name__)
+        image = None
+    with db() as c:
+        get_file(c, fid, uid)
+    if not image:
+        return Response(status_code=204)
+    return Response(image, media_type="image/png", headers={"Cache-Control": "private, no-store"})
+
 @app.delete("/api/files/{fid}")
 def delete(fid: int, uid=Depends(user)):
     with db() as c:
         f = get_file(c, fid, uid, owner=True)
+        c.execute("DELETE FROM chats WHERE id IN (SELECT chat_id FROM chat_files WHERE file_id=?)", (fid,))
         c.execute("DELETE FROM organization WHERE file_id=?", (fid,))
         c.execute("DELETE FROM activity WHERE file_id=?", (fid,))
         c.execute("DELETE FROM chunks_fts WHERE rowid IN (SELECT id FROM chunks WHERE file_id=?)", (fid,))
@@ -298,6 +336,25 @@ def install_model(key: str, request: Request, uid=Depends(user)):
         raise HTTPException(503, "Could not install model. Check the connection and disk space.") from exc
     return {"installed": True}
 
+@app.get("/api/chats")
+def chats(uid=Depends(user)):
+    return memory.listing(uid)
+
+@app.get("/api/chats/{token}")
+def open_chat(token: str, uid=Depends(user)):
+    chat = memory.read(uid, token)
+    if chat is None:
+        raise HTTPException(404, "Conversation unavailable")
+    return chat
+
+@app.delete("/api/chats/{token}")
+def delete_chat(token: str, uid=Depends(user)):
+    with db() as c:
+        if not c.execute("DELETE FROM chats WHERE id=? AND user_id=?", (token, uid)).rowcount:
+            raise HTTPException(404, "Conversation unavailable")
+    return {"ok": True}
+
+
 @app.post("/api/ask")
 def ask(x: Question, uid=Depends(user)):
     cloud = x.model == "claude" and os.getenv("ANTHROPIC_API_KEY")
@@ -306,16 +363,24 @@ def ask(x: Question, uid=Depends(user)):
     if not cloud and x.model != generation.DEFAULT and not generation.installed(x.model):
         raise HTTPException(409, "Install this model before asking a question.")
     ids = sorted(set(x.file_ids or []))
+    if x.summary and len(ids) != 1:
+        raise HTTPException(400, "Choose one file to summarize")
     if ids:
         with db() as c:
             for fid in ids:
                 get_file(c, fid, uid)
     scope = (uid, tuple(ids), x.model)
-    turns = memory.load(x.conversation, scope)
+    turns = [] if x.summary else memory.load(x.conversation, scope)
     query = x.question
     if turns:
         query += " " + turns[-1][0]
-    hits, question = rag.search(uid, query, k=3, include_query=True, file_ids=ids or None)
+    if x.summary:
+        hits = rag.summary_passages(uid, ids[0])
+        question = generation.SUMMARY
+        if hits:
+            x.question = "Summary of " + hits[0]["name"].replace("%20", " ")
+    else:
+        hits, question = rag.search(uid, query, k=3, include_query=True, file_ids=ids or None)
     if turns:
         if not memory.visible(uid, turns):
             return {"answer": "Access changed. Please ask again.", "sources": []}
@@ -323,15 +388,52 @@ def ask(x: Question, uid=Depends(user)):
         question = (f"Background for resolving pronouns only:\n{history}\n"
                     "Answer only the new question below, using the numbered passages. "
                     "Do not repeat the earlier reply.\nNew question: " + x.question)
-    answer, mode = rag.answer(question, hits, x.model)
-    # A generated answer can mix sources. Discard it all if any access changed.
-    if not rag.still_visible(uid, hits) or not memory.visible(uid, turns):
-        return {"answer": "Document access changed. Please ask again.", "sources": []}
-    token = memory.remember(scope, turns, x.question, answer, hits) if hits else None
-    return {"answer": answer, "mode": mode, "conversation": token,
-            "sources": [{"n": n, "file_id": h["file_id"], "name": h["name"], "page": h["page"],
-                         "text": h["text"]}
-                        for n, h in enumerate(hits, 1)]}
+    def allowed():
+        return rag.still_visible(uid, hits) and memory.visible(uid, turns)
+
+    def finish(answer, mode):
+        denied = {"answer": "Document access changed. Please ask again.", "sources": []}
+        if not allowed():
+            return denied
+        token = None
+        if hits and mode != "excerpts":
+            token = memory.remember(scope, turns, x.question, answer, hits, mode)
+            if not token:
+                return denied
+        return {"answer": answer, "mode": mode, "conversation": token,
+                "sources": memory.sources(hits)}
+
+    if not x.stream:
+        return finish(*rag.answer(question, hits, x.model))
+
+    def events():
+        if not hits:
+            yield json.dumps(finish(*rag.answer(question, hits, x.model))) + "\n"
+            return
+        mode = "Claude" if cloud else generation.MODELS[x.model].label
+        parts = []
+        try:
+            if not allowed():
+                yield json.dumps({"error": "Access changed."}) + "\n"
+                return
+            chunks = (rag.claude_answer(question, hits, stream=True) if cloud
+                      else generation.completion(question, hits, x.model))
+            with closing(chunks):
+                for part in chunks:
+                    if not allowed():
+                        yield json.dumps({"error": "Access changed. Response stopped."}) + "\n"
+                        return
+                    parts.append(part)
+                    yield json.dumps({"delta": part}) + "\n"
+            answer = generation.clean_citations("".join(parts).strip(), hits)
+            if not answer:
+                raise ValueError("Empty response")
+        except Exception as exc:
+            logging.warning("Generation interrupted (%s)", type(exc).__name__)
+            answer, mode = "Generation unavailable. Review the source passages below.", "excerpts"
+        yield json.dumps(finish(answer, mode)) + "\n"
+
+    return AnswerStream(events())
 
 @app.get("/")
 def home():
