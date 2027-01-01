@@ -10,7 +10,7 @@
 
 **DocShare is a self-hosted document sharing and search application.** Users can ask questions across files they own or have permission to read. The same access rules govern downloads, search results, and the sources used to answer questions.
 
-Upload PDF, TXT, or Markdown files up to 10 MB and share them directly or through expiring invitations. **Retrieval-augmented generation (RAG)** runs locally by default. DocShare combines keyword and semantic search, then gives the selected model up to three permitted passages to answer each question. No paid API key is required.
+Upload PDFs, text, Markdown, PNG, or JPEG files up to 10 MB and share them directly or through expiring invitations. **Retrieval-augmented generation (RAG)** runs locally by default. DocShare combines keyword and semantic search, then gives the selected model up to three permitted passages to answer each question. No paid API key is required.
 
 ## Quick start
 
@@ -30,7 +30,15 @@ python -m app.generation --setup
 python -m uvicorn app.main:app --reload --no-proxy-headers
 ```
 
-Open [DocShare](http://127.0.0.1:8000), create an account, and upload a document. Once its status is **Ready**, ask a question. Scanned PDFs require OCR before upload.
+Open [DocShare](http://127.0.0.1:8000), create an account, and upload a document. Once its status is **Ready**, ask a question. Local OCR runs on uploaded images (up to 16 megapixels) and PDF pages with no extractable text. Check OCR results against the original, especially for formulas, handwriting, or low-resolution scans.
+
+## Workspace
+
+- Select up to 50 ready files with the checkboxes to limit chat. An empty selection searches all accessible files. Filename and folder filters affect the library view only.
+- Star files or move them to a personal folder. Entering a new folder name creates it. Empty folders disappear. These settings are private to your account.
+- **Storage** shows the size of your original uploads, usage by file type, and the five largest files. It excludes shared files, indexes, and model weights.
+- **Activity** shows the latest 100 actions you performed or that occurred on files you own, subject to current access. Tracking starts when this version is installed. Deleted files disappear from history.
+- **Dark mode** follows the system setting until you choose a theme in the browser.
 
 ## Local document Q&A
 
@@ -46,7 +54,7 @@ All three use quantized GGUF weights on the CPU. Only one generator is cached at
 
 New uploads use overlapping chunks that respect sentence boundaries where possible. Search corrects common query mistakes using visible vocabulary, reranks passages with smaller semantic windows, and favors distinct pages. Existing files benefit from reranking without reindexing.
 
-Each question is answered independently. Chat history stays in the current page. Expand **Sources** to check each passage and open its document. Generated answers can contain mistakes. If generation fails, DocShare labels the results as matching passages.
+Follow-ups use up to two recent turns for context. Changing the selection or model, reloading the page, or choosing **Clear** starts a new conversation. Context is held in server memory for up to 30 minutes, with a 256-entry limit. It is bound to the account, selection, and model. DocShare checks access to past sources before reusing context. Expand **Sources** to check each passage. Generated answers can contain mistakes.
 
 **Optional Claude integration.** Set `ANTHROPIC_API_KEY` in a private `.env` file to make Claude available to signed-in users. Selecting Claude sends questions and retrieved passages to Anthropic and may incur charges.
 
@@ -67,7 +75,7 @@ Downloads and retrieval use the same visibility rule. DocShare rechecks access a
 | Web interface | HTML, CSS, JavaScript | File library, sharing controls, and document Q&A |
 | API | Python 3.12, FastAPI, Uvicorn | Authentication, login rate limits, and file permissions |
 | Storage | SQLite, FTS5, local filesystem | Account records, access grants, keyword index, and uploaded files |
-| Document processing | pypdf, FastEmbed | PDF text extraction and local embeddings with `BAAI/bge-small-en-v1.5` |
+| Document processing | pypdf, PDFium, RapidOCR, Pillow, FastEmbed | Text extraction, local OCR, and embeddings with `BAAI/bge-small-en-v1.5` |
 | Hybrid search | NumPy, SQLite FTS5 | Semantic reranking, keyword matching, and page diversity |
 | Answer generation | Qwen2.5, SmolLM2, llama-cpp-python, optional Claude API | Local generation by default, with retrieved sources |
 | Testing and deployment | pytest, Docker, GitHub Actions | Permission tests, container builds, and startup checks |
@@ -82,11 +90,12 @@ docker run --rm -p 127.0.0.1:8080:8000 -v docshare-data:/app/data -v docshare-mo
 
 Open [DocShare on port 8080](http://127.0.0.1:8080). The named volumes persist files, SQLite data, and model downloads separately from the Python setup.
 
-## Tests and retrieval evaluation
+## Tests and evaluation
 
 ```sh
 python -m pytest
 python -m eval.run
+python -m eval.answers
 ```
 
 Tests use temporary storage and mock the models. [GitHub Actions](.github/workflows/tests.yml) builds the image, runs pytest offline, and checks server startup.
@@ -100,3 +109,7 @@ The evaluation uses real embeddings and [24 questions over 12 synthetic document
 | Hybrid | 0.83 | 1.00 | 0.90 |
 
 Hybrid and semantic search tied at the displayed precision on this small dataset. These scores measure retrieval only. They do not establish answer accuracy or performance on other document collections.
+
+### Answer quality
+
+`python -m eval.answers` runs the default local model on eight factual questions in an isolated database. It compares the expected fact with the answer and maps each numbered citation back to a known source document. On a local Qwen2.5 1.5B run, 8/8 answers contained the expected fact with a correct citation, and 9/9 citations pointed to the expected document. This is a limited check of factual grounding. It cannot detect every unsupported statement or evaluate open-ended explanations.
