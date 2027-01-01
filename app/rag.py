@@ -190,10 +190,25 @@ def answer(question, hits, key=generation.DEFAULT):
         logging.warning("Local generation failed (%s). Run python -m app.generation.", type(exc).__name__)
         return "Answer generation is unavailable. Open the matching passages below.", "excerpts"
 
-def claude_answer(question, hits):
+def summary_passages(uid, fid):
+    """Sample in reading order, including both ends of a long document."""
+    with db() as c:
+        rows = c.execute(f"""SELECT c.id,c.file_id,c.page,c.text,f.name FROM chunks c
+            JOIN files f ON c.file_id=f.id WHERE f.id=:fid AND {VISIBLE}
+            ORDER BY c.page,c.id""", {"fid": fid, "u": uid}).fetchall()
+    if len(rows) <= 6:
+        return rows
+    return [rows[round(i * (len(rows)-1) / 5)] for i in range(6)]
+
+
+def claude_answer(question, hits, stream=False):
     import anthropic
     context = "\n\n".join(f"[{n}] {h['text']}" for n, h in enumerate(hits, 1))
     msg = anthropic.Anthropic().messages.create(
-        model="claude-haiku-5-5", max_tokens=1000, system=generation.SYSTEM,
-        messages=[{"role": "user", "content": f"Sources:\n{context}\n\nQuestion: {question}"}])
+        model="claude-haiku-5-5", max_tokens=1000, system=generation.instructions(question),
+        messages=[{"role": "user", "content": f"Sources:\n{context}\n\nQuestion: {question}"}],
+        stream=stream)
+    if stream:
+        return (event.delta.text for event in msg if event.type == "content_block_delta"
+                and event.delta.type == "text_delta")
     return "".join(b.text for b in msg.content if b.type == "text")
