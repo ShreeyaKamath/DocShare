@@ -16,8 +16,12 @@ def embed(texts):
     return v / np.linalg.norm(v, axis=1, keepdims=True)
 
 def pages(path):
+    from . import ocr
     if path.suffix == ".pdf":
-        return [p.extract_text() or "" for p in PdfReader(path).pages]
+        return [(p.extract_text() or "").strip() or ocr.read_page(path, i)
+                for i, p in enumerate(PdfReader(path).pages)]
+    if path.suffix in {".png", ".jpg", ".jpeg"}:
+        return [ocr.read_image(path)]
     return [path.read_text(encoding="utf-8", errors="ignore")]
 
 def ingest(file_id, path):
@@ -139,10 +143,15 @@ def rerank(rows, question, q, semantic, keyword, k):
     return selected
 
 
-def search(user_id, question, k=5, mode="hybrid", include_query=False):
+def search(user_id, question, k=5, mode="hybrid", include_query=False, file_ids=None):
     with db() as c:
+        scope = ""
+        params = {"u": user_id}
+        if file_ids is not None:
+            params.update({f"id{i}": fid for i, fid in enumerate(file_ids)})
+            scope = " AND f.id IN (" + ",".join(f":id{i}" for i in range(len(file_ids))) + ")"
         rows = c.execute(f"""SELECT c.*, f.name FROM chunks c JOIN files f ON f.id=c.file_id
-                             WHERE {VISIBLE} ORDER BY c.id""", {"u": user_id}).fetchall()
+                             WHERE {VISIBLE}{scope} ORDER BY c.id""", params).fetchall()
         if not rows:
             return ([], question) if include_query else []
         allowed = {r["id"]: r for r in rows}
