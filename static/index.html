@@ -224,6 +224,27 @@ mark{background:#ffe588;color:#272218;border-radius:2px}
 .savedChat small{display:block;margin-top:5px;font-weight:400}
 .composer button.stop{background:#be3450;color:white}
 @media(max-width:550px){.assistant{min-height:490px}.fileTools .folderName{max-width:105px}}
+.tools .search{min-width:0}
+#layout{font-size:13px;padding:9px;gap:6px}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(255px,100%),1fr));gap:14px;padding:0 14px 16px}
+.grid .file{display:grid;grid-template-columns:20px minmax(0,1fr);border:1px solid var(--line);border-radius:13px;padding:12px;align-content:start}
+.grid .actions,.grid .thumb,.grid .fileInfo{grid-column:1/-1}
+.grid .actions{justify-content:flex-end;border-top:1px solid var(--line);padding-top:6px}
+.grid .fileIcon{justify-self:end;height:25px}
+.grid .thumb{background:var(--bg);height:145px;overflow:hidden;padding:0;width:100%;border-radius:8px}
+.thumb img{width:100%;height:100%;object-fit:contain}
+.thumb span{height:100%;padding:12px;font:12px/1.55 monospace;text-align:left;white-space:pre-wrap;overflow-wrap:anywhere;overflow:hidden}
+.grid .empty{grid-column:1/-1}
+.queue{max-height:28vh;overflow:auto;font-size:13px;overflow-wrap:anywhere}
+.queue div{padding:7px 0;border-bottom:1px solid var(--line)}
+@media(max-width:850px){
+ nav{grid-template-columns:repeat(5,minmax(0,1fr))}
+ nav button{white-space:normal;overflow-wrap:anywhere}
+ #list.grid{max-height:54dvh}
+ .grid .thumb{height:120px}
+ .grid .fileTools .folderName{max-width:145px}
+}
+@media(max-width:550px){.tools{flex-wrap:wrap}.tools .search{flex-basis:100%}.tools select{margin-right:auto}.file.removed{display:flex;flex-wrap:wrap}.removed .fileInfo{min-width:60%}}
 </style>
 <script>if(localStorage.theme==='dark'||(!localStorage.theme&&matchMedia('(prefers-color-scheme: dark)').matches))document.documentElement.setAttribute('data-dark','')</script>
 </head>
@@ -232,6 +253,8 @@ mark{background:#ffe588;color:#272218;border-radius:2px}
 <defs>
 <symbol id="i-star" viewBox="0 0 24 24"><path d="m12 2 3 6.4 7 .9-5.1 5 1.3 7-6.2-3.4-6.2 3.4 1.3-7-5.1-5 7-.9z"/></symbol>
 <symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 6v6l4 2"/></symbol>
+<symbol id="i-grid" viewBox="0 0 24 24"><path d="M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z"/></symbol>
+<symbol id="i-list" viewBox="0 0 24 24"><path d="M3 5h2m4 0h12M3 12h2m4 0h12M3 19h2m4 0h12"/></symbol>
 <symbol id="i-storage" viewBox="0 0 24 24"><path d="M3 15l3-10h12l3 10v5H3zM3 15h18M7 17.5h1"/></symbol>
 <symbol id="i-moon" viewBox="0 0 24 24"><path d="M20 15A9 9 0 0 1 9 4a9 9 0 1 0 11 11Z"/></symbol>
 <symbol id="i-logo" viewBox="0 0 24 24"><path d="M3 6l9-4 9 4-9 4z M3 11l9 4 9-4 M3 16l9 4 9-4"/></symbol>
@@ -309,6 +332,7 @@ mark{background:#ffe588;color:#272218;border-radius:2px}
    <button data-view="mine" data-icon="files">My files<span class="count"></span></button>
    <button data-view="shared" data-icon="people">Shared with me<span class="count"></span></button>
    <button data-view="favorites" data-icon="star">Favorites<span class="count"></span></button>
+   <button data-view="trash" data-icon="trash">Trash<span class="count"></span></button>
   </nav>
   <div class="utilities">
    <button id="activity" class="plain" data-icon="clock">Activity</button>
@@ -321,11 +345,12 @@ mark{background:#ffe588;color:#272218;border-radius:2px}
  <main>
   <div class="notice between" id="invite" hidden>You've received a document invitation.<button id="accept">Accept link</button></div>
   <header class="between"><div><h1 id="heading">All files</h1><p class="muted" id="summary" aria-live="polite"></p></div>
-   <button class="primary" id="upload" data-icon="upload">Upload file</button></header>
+   <button class="primary" id="upload" data-icon="upload">Upload files</button></header>
   <div class="columns">
    <section class="card" id="library" aria-label="File library">
     <div class="tools row"><div class="search" data-icon="search"><input type="search" id="search" placeholder="Search files" aria-label="Search by filename"></div>
     <select id="sort" aria-label="Sort files"><option value="new">Newest</option><option value="old">Oldest</option><option value="name">A–Z</option></select>
+    <button id="layout"></button>
     <button id="refresh" class="icon" data-icon="refresh" aria-label="Refresh files" title="Refresh files"></button></div>
     <div class="filters row"><select id="folder" aria-label="Filter by folder"><option value="">All folders</option></select>
       <button class="link" id="clearSelection" hidden>Clear selection</button>
@@ -429,7 +454,7 @@ async function api(path,method='GET',body,signal){
   }
   if(r.headers.get('content-type')?.includes('ndjson'))return r.body
   if(r.status===204)return null
-  return path.includes('/download')||path.includes('/citations/')?r.blob():r.json()
+  return path.endsWith('/thumbnail')||path.includes('/download')||path.includes('/citations/')?r.blob():r.json()
 }
 
 let register=false
@@ -485,8 +510,8 @@ $('accept').onclick=()=>run($('accept'),async()=>{
   notify('Invitation accepted')
 })
 
-let files=[],view='all',poll,request=0
-const views={all:'All files',mine:'My files',shared:'Shared with me',favorites:'Favorites'}
+let files=[],trash=[],grid=localStorage.layout==="grid",view='all',poll,request=0
+const views={all:'All files',mine:'My files',shared:'Shared with me',favorites:'Favorites',trash:'Trash'}
 const inView=(file,key)=>key==='all'||(key==='favorites'?file.favorite:key==='mine'?file.mine:!file.mine)
 let conversation=null,chatVersion=0
 const selected=new Set()
@@ -511,7 +536,7 @@ function bytes(n){
   if(n<1024)return n+' B'
   return n<1048576?(n/1024).toFixed(1)+' KB':(n/1048576).toFixed(2)+' MB'
 }
-const ownedBytes=()=>files.reduce((n,f)=>n+(f.mine?f.size:0),0)
+const ownedBytes=()=>files.concat(trash).reduce((n,f)=>n+(f.mine?f.size:0),0)
 function folders(){return [...new Set(files.map(f=>f.folder).filter(Boolean))].sort()}
 async function organize(f,folder,favorite){
   await api('files/'+f.id+'/organization','PUT',{folder,favorite:!!favorite})
@@ -551,9 +576,10 @@ $('activity').onclick=()=>run($('activity'),async()=>{
 $('storage').onclick=()=>run($('storage'),async()=>{
   await refresh()
   const box=modal('Storage')
-  const owned=files.filter(f=>f.mine).sort((a,b)=>b.size-a.size)
+  const owned=files.concat(trash).filter(f=>f.mine).sort((a,b)=>b.size-a.size)
   const total=ownedBytes()
   box.append(element('div','metric',bytes(total)),element('small','',owned.length+' owned files · Shared files and AI models excluded'))
+  if(trash.length)box.append(element('small','',bytes(trash.reduce((n,f)=>n+f.size,0))+' in Trash, included above'))
   const groups=new Map()
   for(const f of owned){
     const type=f.name.split('.').pop().toUpperCase()
@@ -578,17 +604,23 @@ function changeView(key){
 document.querySelectorAll('nav button').forEach(b=>b.onclick=()=>changeView(b.dataset.view))
 $('search').oninput=render
 $('sort').onchange=render
+$('layout').onclick=()=>{
+  grid=!grid
+  localStorage.layout=grid?'grid':'list'
+  render()
+}
 $('refresh').onclick=()=>run($('refresh'),refresh)
 async function refresh(){
   const current=++request
   clearTimeout(poll)
-  const data=await api('files')
+  const [data,removed]=await Promise.all([api('files'),api('files?trash=true')])
   if(current!==request)return
   const visible=new Set(data.map(f=>f.id))
   if(files.some(old=>!visible.has(old.id))){
     for(const id of selected)if(!visible.has(id))selected.delete(id)
     resetThread()
   }
+  trash=removed.map(f=>({...f,name:displayName(f.name)}))
   files=data.map(f=>({...f,name:displayName(f.name)}))
   const currentFolder=$('folder').value
   const names=folders()
@@ -604,15 +636,27 @@ function render(){
     const key=b.dataset.view
     b.classList.toggle('selected',key===view)
     b.setAttribute('aria-pressed',key===view)
-    b.querySelector('.count').textContent=files.filter(f=>inView(f,key)).length
+    b.querySelector('.count').textContent=key==='trash'?trash.length:files.filter(f=>inView(f,key)).length
   }
   $('heading').textContent=views[view]
   const query=$('search').value.trim().toLowerCase()
-  const shown=files.filter(f=>inView(f,view)&&f.name.toLowerCase().includes(query)&&(!$('folder').value||f.folder===$('folder').value))
+  const removed=view==='trash'
+  document.querySelector('.filters').hidden=removed
+  $('layout').hidden=removed
+  $('layout').replaceChildren(icon(grid?'list':'grid'),grid?'List':'Grid')
+  $('layout').title=grid?'Switch to list view':'Switch to grid view'
+  $('list').classList.toggle('grid',grid&&!removed)
+  const shown=removed?trash.filter(f=>f.name.toLowerCase().includes(query)):files.filter(f=>inView(f,view)&&f.name.toLowerCase().includes(query)&&(!$('folder').value||f.folder===$('folder').value))
   const order=$('sort').value
   shown.sort((a,b)=>order==='name'?a.name.localeCompare(b.name):order==='new'?b.id-a.id:a.id-b.id)
   $('summary').textContent=shown.length+(shown.length===1?' document':' documents')
-  $('list').replaceChildren(...shown.map(fileRow))
+  thumbnails.disconnect()
+  $('list').replaceChildren(...shown.map(removed?trashRow:fileRow))
+  if(removed){
+    if(!shown.length)$('list').append(element('div','empty',query?'No matching files':'Trash is empty'))
+    else $('summary').textContent+=' · Kept until permanently deleted'
+    return
+  }
   if(shown.length)return
   const empty=element('div','empty')
   const shared=view==='shared'
@@ -629,6 +673,38 @@ function render(){
 }
 function displayName(name){
   return name.replace(/%20/g,' ')
+}
+const thumbnails=new IntersectionObserver(entries=>{
+  for(const entry of entries){
+    if(!entry.isIntersecting)continue
+    const tile=entry.target
+    thumbnails.unobserve(tile)
+    loadThumbnail(tile).catch(()=>{}) // Keep the file type if rendering failed.
+  }
+})
+async function loadThumbnail(tile){
+  const blob=await api('files/'+tile.dataset.id+'/thumbnail')
+  if(!blob||!tile.isConnected)return
+  if(blob.type.startsWith('text/')){
+    tile.replaceChildren(element('span','',await blob.text()))
+    return
+  }
+  const image=new Image()
+  image.alt=''
+  image.onload=image.onerror=()=>URL.revokeObjectURL(image.src)
+  image.src=URL.createObjectURL(blob)
+  tile.replaceChildren(image)
+}
+function trashRow(f){
+  const row=element('div','file removed')
+  const info=element('div','fileInfo')
+  info.append(element('strong','truncate',f.name),element('small','',bytes(f.size)))
+  row.append(info,button('Restore',async()=>{
+    await api('files/'+f.id+'/restore','POST')
+    await refresh()
+    notify('Restored privately to My files')
+  }),button('Delete permanently',()=>deleteFile(f,true),'danger'))
+  return row
 }
 function fileRow(f){
   const row=element('div','file')
@@ -663,8 +739,16 @@ function fileRow(f){
   const actions=element('div','actions')
   actions.append(button('Download '+f.name,()=>download(f),'icon','download'))
   if(f.mine)actions.append(button('Manage access for '+f.name,()=>manage(f),'icon','people'),
-    button('Delete '+f.name,()=>deleteFile(f),'icon danger','trash'))
-  row.append(pick,element('span','fileIcon '+ext,ext.toUpperCase()),info,actions)
+    button('Move to Trash '+f.name,()=>deleteFile(f),'icon danger','trash'))
+  row.append(pick,element('span','fileIcon '+ext,ext.toUpperCase()))
+  if(grid){
+    const tile=button('Open '+f.name,()=>preview(f),'thumb')
+    tile.textContent=ext.toUpperCase()
+    tile.dataset.id=f.id
+    row.append(tile)
+    thumbnails.observe(tile)
+  }
+  row.append(info,actions)
   return row
 }
 let previewUrl
@@ -724,54 +808,81 @@ function dropTarget(target,receive){
   target.ondrop=e=>{
     e.preventDefault()
     target.classList.remove('drag')
-    if(e.dataTransfer.files.length===1)receive(e.dataTransfer.files[0])
-    else report(Error('Choose one file at a time.'))
+    if(e.dataTransfer.files.length)receive([...e.dataTransfer.files])
   }
 }
 dropTarget($('library'),uploadDialog)
-function uploadDialog(initial){
-  const box=modal('Upload file')
+function uploadDialog(initial=[]){
+  const box=modal('Upload files')
   const input=element('input')
   input.type='file'
+  input.multiple=true
   input.accept='.pdf,.txt,.md,.png,.jpg,.jpeg'
-  input.setAttribute('aria-label','Choose document')
+  input.setAttribute('aria-label','Choose documents')
   const drop=element('label','drop')
-  const selected=element('span','','Drop a file or browse')
-  drop.append(icon('upload'),selected,element('small','','PDF, TXT, MD, PNG or JPEG · Maximum 10 MB · Automatic OCR'),input)
-  let file
+  drop.append(icon('upload'),'Drop files or browse',element('small','','PDF, TXT, MD, PNG or JPEG · 10 MB each'),input)
+  const queue=element('div','queue')
+  queue.setAttribute('aria-live','polite')
+  let pending=[]
   function select(next){
-    file=next
-    selected.textContent=file?file.name:'Drop a file or browse'
+    pending=next.map(file=>({file,row:element('div','',file.name+' · '+bytes(file.size))}))
+    queue.replaceChildren(...pending.map(item=>item.row))
     $('modalError').textContent=''
   }
-  input.onchange=()=>select(input.files[0])
+  select(initial)
+  input.onchange=()=>select([...input.files])
   dropTarget(drop,next=>{input.value='';select(next)})
-  if(initial)select(initial)
   const upload=form('Upload',async()=>{
-    if(!file)throw Error('Choose a document first.')
-    if(file.size>10000000)throw Error('Choose a file smaller than 10 MB.')
-    const data=new FormData()
-    data.append('file',file)
-    await api('files','POST',data)
-    $('modal').close()
-    changeView('mine')
+    if(!pending.length)throw Error('Choose documents first.')
+    const failed=[]
+    drop.hidden=true
+    const submit=upload.querySelector('button')
+    for(const [i,item] of pending.entries()){
+      if(!$('modal').open||!upload.isConnected)break
+      const {file,row}=item
+      submit.textContent='Uploading '+(i+1)+' of '+pending.length
+      row.textContent=file.name+' · Uploading…'
+      try{
+        if(file.size>10000000)throw Error('Larger than 10 MB')
+        const data=new FormData()
+        data.append('file',file)
+        await api('files','POST',data)
+        row.textContent=file.name+' · Uploaded'
+        row.className=''
+      }catch(error){
+        row.textContent=file.name+' · '+error.message
+        row.className='danger'
+        failed.push(item)
+      }
+    }
+    if($('modal').open&&upload.isConnected){
+      changeView('mine')
+      if(failed.length){
+        submit.textContent='Retry failed files'
+        drop.hidden=false
+        pending=failed
+      }else{
+        $('modal').close()
+        notify(pending.length===1?'File uploaded':pending.length+' files uploaded')
+      }
+    }
     await refresh()
-    notify('File uploaded')
   })
-  upload.prepend(drop)
+  upload.prepend(drop,queue)
   box.append(upload)
 }
 $('upload').onclick=()=>uploadDialog()
-function deleteFile(f){
-  const box=modal('Delete file?')
-  const remove=form('Delete permanently',async()=>{
-    await api('files/'+f.id,'DELETE')
+function deleteFile(f,permanent=false){
+  const label=permanent?'Delete permanently':'Move to Trash'
+  const box=modal(label+'?')
+  const remove=form(label,async()=>{
+    if(permanent)await api('files/'+f.id+'?from_trash=true','DELETE')
+    else await api('files/'+f.id+'/trash','POST')
     $('modal').close()
-    resetThread()
     await refresh()
-    notify('File deleted')
+    notify(permanent?'File deleted':'Moved to Trash')
   },'danger')
-  remove.prepend(element('p','',f.name+' will be deleted for everyone. This cannot be undone.'))
+  remove.prepend(element('p','',f.name+(permanent?' and associated chats will be permanently deleted. This cannot be undone.':' will be hidden from search and chat. Sharing and invitations will be revoked. You can restore the file privately.')))
   remove.append(button('Cancel',()=>$('modal').close(),'plain'))
   box.append(remove)
 }
