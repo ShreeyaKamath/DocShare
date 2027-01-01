@@ -47,3 +47,24 @@ def read_page(path, index):
         finally:
             bitmap.close()
             page.close()
+
+
+def thumbnail_bytes(path):
+    """Render a small preview without persisting another copy of the upload."""
+    if path.suffix == ".pdf":
+        import pypdfium2 as pdfium
+        with lock, pdfium.PdfDocument(path) as pdf:
+            page = pdf[0]
+            bitmap = page.render(scale=480 / max(page.get_size()))
+            try:
+                image = bitmap.to_pil().convert("RGB")
+            finally:
+                bitmap.close()
+                page.close()
+    else:
+        with Image.open(path) as original:
+            original.thumbnail((480, 480))
+            image = ImageOps.exif_transpose(original).convert("RGB")
+    output = BytesIO()
+    image.save(output, "JPEG", quality=82)
+    return output.getvalue()
