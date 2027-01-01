@@ -35,8 +35,11 @@ Open [DocShare](http://127.0.0.1:8000), create an account, and upload a document
 ## Workspace
 
 - Select up to 50 ready files with the checkboxes to limit chat. An empty selection searches all accessible files. Filename and folder filters affect the library view only.
+- Choose **Upload files** or drag several documents into the library. Each file has a 10 MB limit. Successful uploads stay in the library if another file fails. Retry just the failed files from the dialog.
+- Switch between **Grid** and **List**. Grid previews show the first PDF page, a resized image, or the beginning of a text document. Your browser remembers the layout.
+- **Trash** keeps files until you permanently delete them. Moving a file there revokes shares and invitations, hides related chats, and excludes it from search and answers. Restoring the file makes it private and brings back your related chats if all their sources are accessible. Permanent deletion removes the file and dependent chats.
 - Star files or move them to a personal folder. Entering a new folder name creates it. Empty folders disappear. These settings are private to your account.
-- **Storage** shows the size of your original uploads, usage by file type, and the five largest files. It excludes shared files, indexes, and model weights.
+- **Storage** shows the size of your original uploads (including Trash), usage by file type, and the five largest files. It excludes shared files, indexes, and model weights.
 - **Activity** shows the latest 100 actions you performed or that occurred on files you own, subject to current access. Tracking starts when this version is installed. Deleted files disappear from history.
 - **Dark mode** follows the system setting until you choose a theme in the browser.
 
