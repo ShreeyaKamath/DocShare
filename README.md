@@ -43,6 +43,13 @@ Open [DocShare](http://127.0.0.1:8000), create an account, and upload a document
 - **Activity** shows the latest 100 actions you performed or that occurred on files you own, subject to current access. Tracking starts when this version is installed. Deleted files disappear from history.
 - **Dark mode** follows the system setting until you choose a theme in the browser.
 
+## Study tools
+
+- Click a tag or search by keyword to find files. DocShare suggests up to three frequent words from the first five indexed passages. Tags and study tools require **Ask AI** access.
+- Open **Study** and choose a ready document. **Create study notes** uses up to six passages. **Compare documents** samples up to three passages from each of two files. The selected model generates the response and the result appears in saved chats.
+- DocShare filters out lines without valid citations or with numbers missing from the cited passages. If any selected document lacks a remaining citation, it shows source extracts instead. Notes and comparisons can omit details even in short files. Check the passages to verify each claim.
+- **Flashcards** and **Quiz** use up to ten fill-in-the-blank prompts from source sentences. Reveal the answer and open its source, or type the missing word or number for a score. Matching ignores case and surrounding whitespace. Practice runs locally without a language model. Scores last until you leave the exercise.
+
 ## Local document Q&A
 
 Setup downloads the search model and verifies the default Qwen weights. Choose a model in **Ask your files**. The selection is saved in the current browser tab. On localhost, select **Download** to install an optional model on the server. For remote users, the server owner installs models with the commands below.
