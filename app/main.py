@@ -9,7 +9,7 @@ from fastapi import BackgroundTasks, Depends, FastAPI, Header, HTTPException, Re
 from fastapi.responses import FileResponse, StreamingResponse, Response
 from pydantic import BaseModel, Field
 from . import generation, memory, rag
-from .db import db, DATA, VISIBLE
+from .db import db, DATA, VISIBLE, ACTIVE
 
 app = FastAPI(title="DocShare")
 
@@ -116,12 +116,13 @@ def login(x: Creds, request: Request):
         return login_token(c, u["id"])
 
 @app.get("/api/files")
-def files(uid=Depends(user)):
+def files(uid=Depends(user), trash: bool = False):
+    rule = "f.owner_id=:u AND f.id IN (SELECT file_id FROM trash)" if trash else VISIBLE
     with db() as c:
         rows = c.execute(f"""SELECT f.id,f.name,f.status,f.owner_id=:u AS mine,
                 coalesce(o.folder,'') AS folder, coalesce(o.favorite,0) AS favorite
                 FROM files f LEFT JOIN organization o ON o.file_id=f.id AND o.user_id=:u
-                WHERE {VISIBLE}""",
+                WHERE {rule}""",
                          {"u": uid}).fetchall()
     result = []
     for r in rows:
@@ -187,7 +188,7 @@ def upload(file: UploadFile, bg: BackgroundTasks, uid=Depends(user)):
     return {"id": fid}
 
 def get_file(c, fid, uid, owner=False):
-    rule = "f.owner_id = :u" if owner else VISIBLE
+    rule = ACTIVE + " AND f.owner_id = :u" if owner else VISIBLE
     f = c.execute(f"SELECT * FROM files f WHERE f.id=:f AND {rule}", {"f": fid, "u": uid}).fetchone()
     if not f:
         raise HTTPException(404, "File not found")
@@ -195,6 +196,25 @@ def get_file(c, fid, uid, owner=False):
 
 def disk_path(f):
     return DATA / "files" / f"{f['id']}{Path(f['name']).suffix.lower()}"
+
+@app.get("/api/files/{fid}/thumbnail")
+def thumbnail(fid: int, uid=Depends(user)):
+    from .ocr import thumbnail_bytes
+    with db() as c:
+        path = disk_path(get_file(c, fid, uid))
+    try:
+        if path.suffix in {".txt", ".md"}:
+            with path.open(encoding="utf-8-sig") as source:
+                preview = source.read(400)
+            media_type = "text/plain"
+        else:
+            preview = thumbnail_bytes(path)
+            media_type = "image/jpeg"
+    except Exception:
+        return Response(status_code=204)
+    with db() as c:
+        get_file(c, fid, uid)
+    return Response(preview, media_type=media_type, headers={"Cache-Control": "private, no-store"})
 
 @app.get("/api/files/{fid}/download")
 def download(fid: int, preview: bool = False, uid=Depends(user)):
@@ -225,10 +245,38 @@ def citation(fid: int, cid: int, uid=Depends(user)):
         return Response(status_code=204)
     return Response(image, media_type="image/png", headers={"Cache-Control": "private, no-store"})
 
-@app.delete("/api/files/{fid}")
-def delete(fid: int, uid=Depends(user)):
+@app.post("/api/files/{fid}/trash")
+def move_to_trash(fid: int, uid=Depends(user)):
     with db() as c:
-        f = get_file(c, fid, uid, owner=True)
+        c.execute("BEGIN IMMEDIATE")
+        get_file(c, fid, uid, owner=True)
+        c.execute("INSERT INTO trash VALUES(?,?)", (fid, int(time.time())))
+        c.execute("DELETE FROM shares WHERE file_id=?", (fid,))
+        c.execute("DELETE FROM links WHERE file_id=?", (fid,))
+        record(c, uid, fid, "Moved to Trash")
+    return {"ok": True}
+
+def trashed_file(c, fid, uid):
+    row = c.execute("""SELECT f.* FROM files f JOIN trash t ON t.file_id=f.id
+                       WHERE f.id=? AND f.owner_id=?""", (fid, uid)).fetchone()
+    if not row:
+        raise HTTPException(404, "File not found")
+    return row
+
+@app.post("/api/files/{fid}/restore")
+def restore(fid: int, uid=Depends(user)):
+    with db() as c:
+        c.execute("BEGIN IMMEDIATE")
+        trashed_file(c, fid, uid)
+        c.execute("DELETE FROM trash WHERE file_id=?", (fid,))
+        record(c, uid, fid, "Restored")
+    return {"ok": True}
+
+@app.delete("/api/files/{fid}")
+def delete(fid: int, uid=Depends(user), from_trash: bool = False):
+    with db() as c:
+        c.execute("BEGIN IMMEDIATE")
+        f = trashed_file(c, fid, uid) if from_trash else get_file(c, fid, uid, owner=True)
         c.execute("DELETE FROM chats WHERE id IN (SELECT chat_id FROM chat_files WHERE file_id=?)", (fid,))
         c.execute("DELETE FROM organization WHERE file_id=?", (fid,))
         c.execute("DELETE FROM activity WHERE file_id=?", (fid,))
@@ -263,6 +311,7 @@ def file_access(fid: int, uid=Depends(user)):
 @app.post("/api/files/{fid}/share")
 def share(fid: int, x: Email, uid=Depends(user)):
     with db() as c:
+        c.execute("BEGIN IMMEDIATE")
         get_file(c, fid, uid, owner=True)
         c.execute("INSERT OR IGNORE INTO shares VALUES(?,?)", (fid, target(c, x.email)))
         record(c, uid, fid, "Shared")
