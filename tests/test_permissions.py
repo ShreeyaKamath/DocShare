@@ -239,7 +239,8 @@ def test_access_list_owner_only(invitation):
     assert client.post(url + "/share", headers=owner, json=recipient).status_code == 200
     assert client.get(path, headers=reader).status_code == 404
     people = client.get(path, headers=owner).json()
-    assert people[1] == {**recipient, "owner": 0, "direct": 1, "accepted": None, "expires": None}
+    assert people[1] == {**recipient, "owner": 0, "direct": 1, "accepted": None, "expires": None,
+                         "can_download": 1, "can_ask": 1, "link_download": None, "link_ask": None}
     other = client.post("/api/files", headers=owner, files={"file": ("other.txt", b"other")}).json()["id"]
     assert client.get(f"/api/files/{other}/access", headers=owner).json() == initial
     client.post(url + "/revoke", headers=owner, json=recipient)
@@ -253,7 +254,8 @@ def test_access_list_links(invitation):
 
     link = issue(owner, recipient, url)
     pending = people()[1]
-    assert set(pending) == {"email", "owner", "direct", "accepted", "expires"}
+    assert set(pending) == {"email", "owner", "direct", "accepted", "expires",
+                            "can_download", "can_ask", "link_download", "link_ask"}
     assert pending["email"] == recipient["email"] and pending["expires"] > 0
     assert pending["accepted"] == pending["direct"] == 0
     assert client.post("/api/links/accept", headers=reader, json=link).status_code == 200
@@ -644,3 +646,115 @@ def test_permanent_removal_from_trash(invitation):
     assert client.post(url + "/restore", headers=owner).status_code == 404
     with db() as c:
         assert not c.execute("SELECT id FROM chunks WHERE file_id=?", (fid,)).fetchone()
+
+
+def test_session_controls():
+    email = uuid4().hex + "@session.test"
+    first, stranger = signup(email), signup(uuid4().hex + "@other.test")
+    def login():
+        token = client.post("/api/login", json={"email": email, "password": "password123"}).json()["token"]
+        return {"Authorization": "Bearer " + token}
+
+    second = login()
+    sessions = client.get("/api/sessions", headers=first)
+    current, other = sessions.json()
+    assert current["current"] and not other["current"]
+    for headers in first, second:
+        assert headers["Authorization"].split()[1] not in sessions.text
+    path = "/api/sessions/" + other["id"]
+    assert client.delete(path, headers=stranger).status_code == 404
+    assert client.get("/api/files", headers=second).status_code == 200
+    assert client.delete(path, headers=first).status_code == 200
+    assert client.get("/api/files", headers=second).status_code == 401
+    third = login()
+    assert client.post("/api/logout", headers=third).status_code == 200
+    assert client.get("/api/files", headers=third).status_code == 401
+    fourth = login()
+    assert client.post("/api/logout?everywhere=true", headers=first).status_code == 200
+    for headers in first, fourth:
+        assert client.get("/api/files", headers=headers).status_code == 401
+    assert client.get("/api/files", headers=stranger).status_code == 200
+
+
+def test_password_rotation():
+    email = uuid4().hex + "@password.test"
+    first = signup(email)
+    creds = {"email": email, "password": "password123"}
+    second = client.post("/api/login", json=creds).json()["token"]
+    def change(current, new):
+        return client.post("/api/password", headers=first, json={"current": current, "new": new})
+
+    assert change("incorrect", "updated1234").status_code == 403
+    assert change("password123", "short").status_code == 422
+    assert change("password123", "password123").status_code == 400
+    fresh = change("password123", "updated1234").json()["token"]
+    for headers in first, {"Authorization": "Bearer " + second}:
+        assert client.get("/api/files", headers=headers).status_code == 401
+    assert client.get("/api/files", headers={"Authorization": "Bearer " + fresh}).status_code == 200
+    assert client.post("/api/login", json=creds).status_code == 401
+    assert client.post("/api/login", json={**creds, "password": "updated1234"}).status_code == 200
+
+
+def test_independent_permissions_and_downgrade(invitation):
+    owner, reader, recipient, url = invitation
+    fid = int(url.split("/")[-1])
+    question = {"question": "iris"}
+    def grant(download, ask):
+        data = dict(recipient, can_download=download, can_ask=ask)
+        assert client.post(url + "/share", headers=owner, json=data).status_code == 200
+
+    assert client.get(url + "/pages/1", headers=reader).status_code == 404
+    grant(False, True)
+    assert client.get(url + "/pages/1", headers=reader).text == "purple iris"
+    assert client.get(url + "/pages/2", headers=reader).status_code == 404
+    for path in ("/download", "/download?preview=true"):
+        assert client.get(url + path, headers=reader).status_code == 404
+    result = client.post("/api/ask", headers=reader, json=question).json()
+    chat = "/api/chats/" + result["conversation"]
+    citation = url + "/citations/" + str(result["sources"][0]["chunk_id"])
+    assert client.get(chat, headers=reader).status_code == 200
+    grant(True, False)
+    assert client.get(url + "/download", headers=reader).status_code == 200
+    assert client.get(chat, headers=reader).status_code == 404
+    assert client.get(citation, headers=reader).status_code == 404
+    assert not client.post("/api/ask", headers=reader, json=question).json()["sources"]
+    for summary in (True, False):
+        scoped = dict(question, file_ids=[fid], summary=summary)
+        assert client.post("/api/ask", headers=reader, json=scoped).status_code == 404
+    grant(False, False)
+    assert client.get(url + "/download", headers=reader).status_code == 404
+    assert client.get(url + "/thumbnail", headers=reader).text == "purple iris"
+    client.post(url + "/revoke", headers=owner, json=recipient)
+    assert client.get(url + "/pages/1", headers=reader).status_code == 404
+
+
+def test_permissions_combine_only_while_link_is_active(invitation):
+    owner, reader, recipient, url = invitation
+    direct = dict(recipient, can_download=True, can_ask=False)
+    link = dict(recipient, can_download=False, can_ask=True)
+    def permissions():
+        f, = client.get("/api/files", headers=reader).json()
+        return f["can_download"], f["can_ask"]
+
+    invitation = client.post(url + "/link", headers=owner, json=link).json()
+    client.post(url + "/share", headers=owner, json=direct)
+    assert permissions() == (1, 0)
+    token = invitation["path"].split("=")[1]
+    client.post("/api/links/accept", headers=reader, json={"token": token})
+    assert permissions() == (1, 1)
+    with db() as c:
+        c.execute("UPDATE links SET expires=0 WHERE file_id=?", (url.split("/")[-1],))
+    assert permissions() == (1, 0)
+    assert not client.post("/api/ask", headers=reader, json={"question": "iris"}).json()["sources"]
+
+
+def test_stream_stops_on_logout(invitation, monkeypatch):
+    owner, _, _, _ = invitation
+    def stream(*args):
+        yield "First"
+        client.post("/api/logout", headers=owner)
+        yield "later content"
+
+    monkeypatch.setattr(rag.generation, "completion", stream)
+    response = client.post("/api/ask", headers=owner, json={"question": "iris", "stream": True})
+    assert "First" in response.text and "later content" not in response.text and "error" in response.text
