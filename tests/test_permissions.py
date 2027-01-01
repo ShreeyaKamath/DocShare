@@ -377,3 +377,91 @@ def test_reranking_prefers_distinct_pages():
             for i, (page, text) in enumerate([(2, "detail"), (2, "detail two"), (1, "introduction")])}
     hits = rag.rerank(rows, "Is there algebra?", v, [0, 1, 2], [], 2)
     assert [h["page"] for h in hits] == [1, 2]
+
+
+def test_scoped_chat_and_followup(invitation, monkeypatch):
+    owner, reader, recipient, url = invitation
+    first = int(url.split("/")[-1])
+    second = client.post("/api/files", headers=owner, files={"file": ("b.txt", b"orange lily")}).json()["id"]
+    prompts = []
+
+    def generate(question, hits, key):
+        prompts.append(question)
+        return hits[0]["text"]
+
+    monkeypatch.setattr(rag.generation, "generate", generate)
+    def ask(headers, ids, token=None):
+        return client.post("/api/ask", headers=headers, json={
+            "question": "What color is it?", "file_ids": ids, "conversation": token})
+
+    assert ask(reader, [first]).status_code == 404
+    assert ask(owner, []).status_code == 422
+    result = ask(owner, [first]).json()
+    assert [s["file_id"] for s in result["sources"]] == [first]
+    token = result["conversation"]
+    ask(owner, [first], token)
+    assert "purple iris" in prompts[-1]
+    ask(owner, [second], token)
+    assert "purple iris" not in prompts[-1]
+    assert len(ask(owner, [first, second]).json()["sources"]) == 2
+    client.post(url + "/share", headers=owner, json=recipient)
+    ask(reader, [first], token)
+    assert "purple iris" not in prompts[-1]
+    old = ask(reader, None).json()["conversation"]
+    client.post(url + "/revoke", headers=owner, json=recipient)
+    assert ask(reader, [first], old).status_code == 404
+    client.post("/api/files", headers=reader, files={"file": ("green.txt", b"green pine")})
+    response = ask(reader, None, old)
+    assert "purple iris" not in prompts[-1] and "purple iris" not in response.text
+
+
+def test_private_folders_activity_and_sizes(invitation):
+    owner, reader, recipient, url = invitation
+    prefs = {"folder": "Botany", "favorite": True}
+    def listing(who):
+        return client.get("/api/files", headers=who).json()
+    def history(who):
+        return client.get("/api/activity", headers=who).json()
+
+    assert client.get("/api/activity").status_code == 401
+    assert client.put(url + "/organization", headers=reader, json=prefs).status_code == 404
+    assert listing(owner)[0]["size"] == len(b"purple iris")
+    assert history(owner)[0]["action"] == "Uploaded"
+    client.post(url + "/share", headers=owner, json=recipient)
+    assert client.put(url + "/organization", headers=reader, json=prefs).status_code == 200
+    assert listing(reader)[0]["favorite"] and listing(reader)[0]["folder"] == "Botany"
+    assert not listing(owner)[0]["favorite"] and not listing(owner)[0]["folder"]
+    client.get(url + "/download", headers=reader)
+    assert [r["action"] for r in history(owner)] == ["Downloaded", "Shared", "Uploaded"]
+    assert [r["action"] for r in history(reader)] == ["Downloaded"]
+    client.post(url + "/revoke", headers=owner, json=recipient)
+    assert not listing(reader) and not history(reader)
+    assert history(owner)[0]["action"] == "Revoked access"
+
+
+def test_image_validation_and_ocr(monkeypatch):
+    from io import BytesIO
+    from PIL import Image
+    from app import ocr
+    headers = signup("ocr@example.test")
+    def send(name, body):
+        return client.post("/api/files", headers=headers, files={"file": (name, body)})
+
+    assert send("fake.jpg", b"fake").status_code == 400
+    monkeypatch.setattr(ocr, "recognize", lambda image: "blue jay")
+    for fmt in ("PNG", "JPEG", "PDF"):
+        stream = BytesIO()
+        Image.new("RGB", (100, 100), "white").save(stream, fmt)
+        if fmt == "PNG":
+            assert send("fake.jpg", stream.getvalue()).status_code == 400
+        fid = send("scan." + fmt.lower(), stream.getvalue()).json()["id"]
+        r = client.post("/api/ask", headers=headers, json={"question": "bird", "file_ids": [fid]})
+        assert r.json()["sources"][0]["text"] == "blue jay"
+
+
+def test_answer_evaluation_checks_source_identity():
+    from eval.answers import score
+    assert score("14 days [1]", [2, 1], 1, "14 days") == (True, False, 0, 1)
+    assert score("14 days [2]", [2, 1], 1, "14 days") == (True, True, 1, 1)
+    assert score("10 days [2]", [2, 1], 1, "14 days") == (False, False, 1, 1)
+    assert score("14 days [0] [7]", [1], 1, "14 days") == (True, False, 0, 2)
