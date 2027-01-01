@@ -9,7 +9,7 @@ from fastapi import BackgroundTasks, Depends, FastAPI, Header, HTTPException, Re
 from fastapi.responses import FileResponse, StreamingResponse, Response
 from pydantic import BaseModel, Field
 from . import generation, memory, rag
-from .db import db, DATA, VISIBLE, ACTIVE
+from .db import db, DATA, VISIBLE, ACTIVE, DOWNLOAD, ASK
 
 app = FastAPI(title="DocShare")
 
@@ -32,7 +32,15 @@ class Creds(BaseModel):
 class Email(BaseModel):
     email: str
 
-class LinkInvite(Email):
+class Grant(Email):
+    can_download: bool = Field(default=True, strict=True)
+    can_ask: bool = Field(default=True, strict=True)
+
+class PasswordChange(BaseModel):
+    current: str = Field(min_length=1)
+    new: str = Field(min_length=8, max_length=4096)
+
+class LinkInvite(Grant):
     minutes: int = Field(default=1440, ge=1, le=43200, strict=True)
 
 class LinkToken(BaseModel):
@@ -65,19 +73,26 @@ def user(authorization: str = Header("")):
         raise HTTPException(401, "Please log in")
     return row[0]
 
-def login_token(c, uid):
+def login_token(c, uid, request):
+    agent = request.headers.get("user-agent", "")
+    browser = next((name for match, name in (("Edg/", "Edge"), ("Firefox/", "Firefox"),
+                    ("Chrome/", "Chrome"), ("Safari/", "Safari")) if match in agent), "Browser")
+    system = next((name for name in ("Android", "iPhone", "iPad", "Windows", "Mac OS", "Linux")
+                   if name in agent), "unknown device")
+    c.execute("DELETE FROM sessions WHERE expires<=?", (time.time(),))
     token = secrets.token_urlsafe(32)
-    c.execute("INSERT INTO sessions VALUES(?,?,?)", (token, uid, time.time() + 86400))
+    c.execute("INSERT INTO sessions(token,user_id,expires,public_id,device) VALUES(?,?,?,?,?)",
+              (token, uid, time.time() + 86400, secrets.token_hex(16), f"{browser} on {system}"))
     return {"token": token}
 
 @app.post("/api/register")
-def register(x: Creds):
+def register(x: Creds, request: Request):
     salt = secrets.token_bytes(16)
     try:
         with db() as c:
             cur = c.execute("INSERT INTO users(email,salt,pw) VALUES(?,?,?)",
                             (x.email.lower(), salt, hashed(x.password, salt)))
-            return login_token(c, cur.lastrowid)
+            return login_token(c, cur.lastrowid, request)
     except sqlite3.IntegrityError:
         raise HTTPException(409, "That email is already registered")
 
@@ -112,14 +127,65 @@ def login(x: Creds, request: Request):
         u = c.execute("SELECT * FROM users WHERE email=?", (email,)).fetchone()
         if not u or not hmac.compare_digest(u["pw"], hashed(x.password, u["salt"])):
             raise HTTPException(401, "Wrong email or password")
+        # A password change during scrypt must not mint a session for the old password.
+        c.execute("BEGIN IMMEDIATE")
+        if not c.execute("SELECT 1 FROM users WHERE id=? AND pw=?", (u["id"], u["pw"])).fetchone():
+            raise HTTPException(401, "Wrong email or password")
         c.execute("DELETE FROM login_attempts WHERE ip=? AND email=?", (ip, email))
-        return login_token(c, u["id"])
+        return login_token(c, u["id"], request)
+
+
+@app.get("/api/sessions")
+def active_sessions(authorization: str = Header(""), uid=Depends(user)):
+    with db() as c:
+        rows = c.execute("""SELECT public_id AS id, device, expires, token=? AS current
+                            FROM sessions WHERE user_id=? AND expires>? ORDER BY current DESC, expires DESC""",
+                         (authorization.removeprefix("Bearer "), uid, time.time()))
+        return [dict(row) for row in rows]
+
+@app.delete("/api/sessions/{sid}")
+def end_session(sid: str, uid=Depends(user)):
+    with db() as c:
+        if not c.execute("DELETE FROM sessions WHERE user_id=? AND public_id=?", (uid, sid)).rowcount:
+            raise HTTPException(404, "Session unavailable")
+    return {"ok": True}
+
+@app.post("/api/logout")
+def logout(everywhere: bool = False, authorization: str = Header(""), uid=Depends(user)):
+    with db() as c:
+        if everywhere:
+            c.execute("DELETE FROM sessions WHERE user_id=?", (uid,))
+        else:
+            c.execute("DELETE FROM sessions WHERE token=?", (authorization.removeprefix("Bearer "),))
+    return {"ok": True}
+
+@app.post("/api/password")
+def password(x: PasswordChange, request: Request, authorization: str = Header(""), uid=Depends(user)):
+    with db() as c:
+        account = c.execute("SELECT * FROM users WHERE id=?", (uid,)).fetchone()
+    ip = request.client.host if request.client else "unknown"
+    reserve_login(ip, account["email"])
+    if not hmac.compare_digest(account["pw"], hashed(x.current, account["salt"])):
+        raise HTTPException(403, "Incorrect current password")
+    if x.current == x.new:
+        raise HTTPException(400, "Choose a different password")
+    salt = secrets.token_bytes(16)
+    digest = hashed(x.new, salt)
+    with db() as c:
+        c.execute("BEGIN IMMEDIATE")
+        if user(authorization) != uid:
+            raise HTTPException(401, "Please log in")
+        c.execute("UPDATE users SET salt=?,pw=? WHERE id=?", (salt, digest, uid))
+        c.execute("DELETE FROM sessions WHERE user_id=?", (uid,))
+        c.execute("DELETE FROM login_attempts WHERE ip=? AND email=?", (ip, account["email"]))
+        return login_token(c, uid, request)
 
 @app.get("/api/files")
 def files(uid=Depends(user), trash: bool = False):
     rule = "f.owner_id=:u AND f.id IN (SELECT file_id FROM trash)" if trash else VISIBLE
     with db() as c:
         rows = c.execute(f"""SELECT f.id,f.name,f.status,f.owner_id=:u AS mine,
+                ({DOWNLOAD}) AS can_download, ({ASK}) AS can_ask,
                 coalesce(o.folder,'') AS folder, coalesce(o.favorite,0) AS favorite
                 FROM files f LEFT JOIN organization o ON o.file_id=f.id AND o.user_id=:u
                 WHERE {rule}""",
@@ -187,8 +253,9 @@ def upload(file: UploadFile, bg: BackgroundTasks, uid=Depends(user)):
     bg.add_task(rag.ingest, fid, path)
     return {"id": fid}
 
-def get_file(c, fid, uid, owner=False):
-    rule = ACTIVE + " AND f.owner_id = :u" if owner else VISIBLE
+def get_file(c, fid, uid, owner=False, rule=VISIBLE):
+    if owner:
+        rule = ACTIVE + " AND f.owner_id = :u"
     f = c.execute(f"SELECT * FROM files f WHERE f.id=:f AND {rule}", {"f": fid, "u": uid}).fetchone()
     if not f:
         raise HTTPException(404, "File not found")
@@ -216,10 +283,37 @@ def thumbnail(fid: int, uid=Depends(user)):
         get_file(c, fid, uid)
     return Response(preview, media_type=media_type, headers={"Cache-Control": "private, no-store"})
 
+@app.get("/api/files/{fid}/pages/{page}")
+def preview_page(fid: int, page: int, uid=Depends(user)):
+    from .ocr import render_preview
+    with db() as c:
+        path = disk_path(get_file(c, fid, uid))
+    try:
+        if page < 1:
+            raise ValueError
+        if path.suffix in {".txt", ".md"}:
+            text = path.read_text(encoding="utf-8-sig")
+            count = math.ceil(len(text) / 3000)
+            if page > count:
+                raise ValueError
+            body = text[(page-1)*3000:page*3000]
+            kind = "text/plain"
+        else:
+            body, count = render_preview(path, page, 1600)
+            kind = "image/jpeg"
+    except Exception as exc:
+        raise HTTPException(404, "Preview unavailable") from exc
+    with db() as c:
+        get_file(c, fid, uid)
+        if page == 1:
+            record(c, uid, fid, "Previewed")
+    return Response(body, media_type=kind, headers={"Cache-Control": "private, no-store",
+                                                    "X-Page-Count": str(count)})
+
 @app.get("/api/files/{fid}/download")
 def download(fid: int, preview: bool = False, uid=Depends(user)):
     with db() as c:
-        f = get_file(c, fid, uid)
+        f = get_file(c, fid, uid, rule=DOWNLOAD)
         record(c, uid, fid, "Previewed" if preview else "Downloaded")
     return FileResponse(disk_path(f), filename=f["name"], headers={"Cache-Control": "private, no-store"})
 
@@ -227,7 +321,7 @@ def download(fid: int, preview: bool = False, uid=Depends(user)):
 def citation(fid: int, cid: int, uid=Depends(user)):
     from .highlight import render
     with db() as c:
-        file = get_file(c, fid, uid)
+        file = get_file(c, fid, uid, rule=ASK)
         chunk = c.execute("SELECT * FROM chunks WHERE file_id=? AND id=?", (fid, cid)).fetchone()
         if not chunk:
             raise HTTPException(404, "Passage not found")
@@ -240,7 +334,7 @@ def citation(fid: int, cid: int, uid=Depends(user)):
         logging.warning("Could not align citation (%s)", type(exc).__name__)
         image = None
     with db() as c:
-        get_file(c, fid, uid)
+        get_file(c, fid, uid, rule=ASK)
     if not image:
         return Response(status_code=204)
     return Response(image, media_type="image/png", headers={"Cache-Control": "private, no-store"})
@@ -298,7 +392,8 @@ def file_access(fid: int, uid=Depends(user)):
         get_file(c, fid, uid, owner=True)
         rows = c.execute("""
             SELECT u.email, u.id = :owner AS owner, s.user_id IS NOT NULL AS direct,
-                   l.accepted, l.expires
+                   l.accepted, l.expires, s.can_download, s.can_ask,
+                   l.can_download AS link_download, l.can_ask AS link_ask
             FROM users u
             LEFT JOIN shares s ON s.user_id=u.id AND s.file_id=:fid
             LEFT JOIN links l ON l.user_id=u.id AND l.file_id=:fid
@@ -309,11 +404,15 @@ def file_access(fid: int, uid=Depends(user)):
     return [dict(row) for row in rows]
 
 @app.post("/api/files/{fid}/share")
-def share(fid: int, x: Email, uid=Depends(user)):
+def share(fid: int, x: Grant, uid=Depends(user)):
     with db() as c:
         c.execute("BEGIN IMMEDIATE")
         get_file(c, fid, uid, owner=True)
-        c.execute("INSERT OR IGNORE INTO shares VALUES(?,?)", (fid, target(c, x.email)))
+        recipient = target(c, x.email)
+        if recipient == uid:
+            raise HTTPException(400, "Choose another account")
+        c.execute("INSERT OR REPLACE INTO shares(file_id,user_id,can_download,can_ask) VALUES(?,?,?,?)",
+                  (fid, recipient, x.can_download, x.can_ask))
         record(c, uid, fid, "Shared")
     return {"ok": True}
 
@@ -340,8 +439,8 @@ def create_link(fid: int, x: LinkInvite, uid=Depends(user)):
         if recipient == uid:
             raise HTTPException(400, "Choose another account")
         expires = int(time.time()) + 60 * x.minutes
-        c.execute("INSERT OR REPLACE INTO links(file_id,user_id,digest,expires) VALUES(?,?,?,?)",
-                  (fid, recipient, link_digest(token), expires))
+        c.execute("INSERT OR REPLACE INTO links(file_id,user_id,digest,expires,can_download,can_ask) VALUES(?,?,?,?,?,?)",
+                  (fid, recipient, link_digest(token), expires, x.can_download, x.can_ask))
         record(c, uid, fid, "Created invitation")
     return {"path": "/#invite=" + token, "expires": expires}
 
@@ -405,7 +504,7 @@ def delete_chat(token: str, uid=Depends(user)):
 
 
 @app.post("/api/ask")
-def ask(x: Question, uid=Depends(user)):
+def ask(x: Question, authorization: str = Header(""), uid=Depends(user)):
     cloud = x.model == "claude" and os.getenv("ANTHROPIC_API_KEY")
     if not cloud and x.model not in generation.MODELS:
         raise HTTPException(400, "Unknown model")
@@ -417,7 +516,7 @@ def ask(x: Question, uid=Depends(user)):
     if ids:
         with db() as c:
             for fid in ids:
-                get_file(c, fid, uid)
+                get_file(c, fid, uid, rule=ASK)
     scope = (uid, tuple(ids), x.model)
     turns = [] if x.summary else memory.load(x.conversation, scope)
     query = x.question
@@ -438,6 +537,10 @@ def ask(x: Question, uid=Depends(user)):
                     "Answer only the new question below, using the numbered passages. "
                     "Do not repeat the earlier reply.\nNew question: " + x.question)
     def allowed():
+        try:
+            user(authorization)
+        except HTTPException:
+            return False
         return rag.still_visible(uid, hits) and memory.visible(uid, turns)
 
     def finish(answer, mode):
