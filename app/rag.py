@@ -191,20 +191,20 @@ def answer(question, hits, key=generation.DEFAULT):
         logging.warning("Local generation failed (%s). Run python -m app.generation.", type(exc).__name__)
         return "Answer generation is unavailable. Open the matching passages below.", "excerpts"
 
-def summary_passages(uid, fid):
+def summary_passages(uid, fid, limit=6):
     """Sample in reading order, including both ends of a long document."""
     with db() as c:
         rows = c.execute(f"""SELECT c.id,c.file_id,c.page,c.text,f.name FROM chunks c
             JOIN files f ON c.file_id=f.id WHERE f.id=:fid AND {ASK}
             ORDER BY c.page,c.id""", {"fid": fid, "u": uid}).fetchall()
-    if len(rows) <= 6:
+    if len(rows) <= limit:
         return rows
-    return [rows[round(i * (len(rows)-1) / 5)] for i in range(6)]
+    return [rows[round(i * (len(rows)-1) / (limit-1))] for i in range(limit)]
 
 
 def claude_answer(question, hits, stream=False):
     import anthropic
-    context = "\n\n".join(f"[{n}] {h['text']}" for n, h in enumerate(hits, 1))
+    context = "\n\n".join(f"[{n}] {generation.source_text(h)}" for n, h in enumerate(hits, 1))
     msg = anthropic.Anthropic().messages.create(
         model="claude-haiku-5-5", max_tokens=1000, system=generation.instructions(question),
         messages=[{"role": "user", "content": f"Sources:\n{context}\n\nQuestion: {question}"}],
