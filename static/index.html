@@ -153,11 +153,71 @@ dialog form{margin-top:18px}
 }
 @media(max-width:420px){nav .i{display:none}nav button{white-space:nowrap}.tools select{max-width:88px}.tools .icon{padding:4px}.profile .plain{font-size:13px}}
 @media(min-width:1101px){aside{position:sticky;top:0;height:100dvh}.assistant{position:sticky;top:20px}}
+.utilities{display:grid;gap:5px}
+.utilities button{justify-content:flex-start}
+.utilities small{margin-left:auto}
+.filters{padding:0 18px 14px;flex-wrap:wrap}
+.filters select{width:auto;max-width:55%;font-size:13px;padding:6px}
+.filters button{margin-left:auto;font-size:12px}
+.file input[type=checkbox]{width:16px;height:16px;flex:none;accent-color:var(--blue);cursor:pointer}
+.file{gap:10px;padding:14px}
+.fileTools{gap:4px;margin-top:3px}
+.fileTools button{font-size:12px;padding:3px 5px;color:var(--dim)}
+.fileTools .star{color:#ad6700}
+.fileTools svg.i{width:15px;height:15px}
+.fileTools .folderName{max-width:140px}
+.file:has(input:checked){background:var(--wash)}
+#scope{max-width:210px;display:block}
+#viewer img{display:block;max-width:100%;max-height:69dvh;object-fit:contain;margin:16px auto}
+.meter{height:10px;display:flex;border-radius:6px;background:var(--line);overflow:hidden;margin:12px 0}
+.metric{font-size:28px;font-weight:700;letter-spacing:-1px;margin-top:16px}
+.event{padding:12px 0;border-bottom:1px solid var(--line);overflow-wrap:anywhere}
+.event small{display:block}
+.themeSwitch{position:fixed;right:18px;top:12px;z-index:2}
+html[data-dark]{color-scheme:dark;--ink:#eceefa;--dim:#b3bbd3;--line:#343b52;--bg:#101422;--wash:#2a2953;--blue:#b4adff}
+[data-dark] :where(.card,aside,button,dialog,input,textarea,select,.loginCard,.tabs .selected){background-color:#1b2133;border-color:var(--line)}
+[data-dark] .tabs .selected{background:#242e47}
+[data-dark] :is(.plain,.link,.icon,.fileInfo button){background:transparent}
+[data-dark] button{transition:none}
+[data-dark] nav button{background:transparent;color:var(--dim)}
+[data-dark] nav button.selected{background:var(--wash);color:var(--blue)}
+[data-dark] :is(.primary,.logo){color:white;background:#5c50df}
+[data-dark] :is(nav .selected,.drop,.notice,.tabs,.file:hover,button:hover){background:var(--wash);color:var(--ink)}
+[data-dark] .search input{background:#111729}
+[data-dark] #auth{background:var(--bg)}
+[data-dark] .badge{color:#65e7bb}
+[data-dark] :is(.processing,.star){color:#ffc86d}
+[data-dark] :is(.danger,.failed,.error){color:#ff94a5}
+[data-dark] #toast{color:var(--bg)}
+@media(min-width:1101px){aside{overflow:auto;gap:22px}.utilities{border-top:1px solid var(--line);padding-top:15px}}
+@media(max-width:1100px){
+ aside{flex-wrap:wrap;gap:8px}.utilities{order:4;display:flex;width:100%;justify-content:center;border-top:1px solid var(--line)}
+ .utilities button{font-size:12px;gap:5px}.utilities small{display:none}nav button{font-size:13px;padding:9px}
+ .assistant{height:clamp(380px,calc(100dvh - 275px),700px)}
+}
+@media(max-width:850px){
+ .assistant{height:clamp(405px,72dvh,650px)}nav{display:grid;grid-template-columns:repeat(4,1fr)}
+ nav button{font-size:12px;padding:8px 2px;white-space:normal}nav .i{display:none}
+ .utilities{justify-content:space-around}.utilities button{padding:5px}
+ aside{padding:10px 14px}.filters{padding:0 12px 10px}#scope{max-width:145px}
+}
+@media(max-width:550px){
+ .file{display:grid;grid-template-columns:16px 34px 1fr;gap:7px;padding:10px}
+ .file .actions{grid-column:3;justify-content:flex-start}.fileInfo button{font-size:13px}
+ .fileTools .folderName{max-width:145px}.file .actions button{padding:5px 10px}
+ .file .fileIcon{align-self:start}.file input{align-self:start;margin:10px 0}
+ .utilities svg.i{width:15px}.tools{padding:10px}
+}
 </style>
+<script>if(localStorage.theme==='dark'||(!localStorage.theme&&matchMedia('(prefers-color-scheme: dark)').matches))document.documentElement.setAttribute('data-dark','')</script>
 </head>
 <body>
 <svg width="0" height="0" style="position:absolute" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
 <defs>
+<symbol id="i-star" viewBox="0 0 24 24"><path d="m12 2 3 6.4 7 .9-5.1 5 1.3 7-6.2-3.4-6.2 3.4 1.3-7-5.1-5 7-.9z"/></symbol>
+<symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 6v6l4 2"/></symbol>
+<symbol id="i-storage" viewBox="0 0 24 24"><path d="M3 15l3-10h12l3 10v5H3zM3 15h18M7 17.5h1"/></symbol>
+<symbol id="i-moon" viewBox="0 0 24 24"><path d="M20 15A9 9 0 0 1 9 4a9 9 0 1 0 11 11Z"/></symbol>
 <symbol id="i-logo" viewBox="0 0 24 24"><path d="M3 6l9-4 9 4-9 4z M3 11l9 4 9-4 M3 16l9 4 9-4"/></symbol>
 <symbol id="i-eye" viewBox="0 0 24 24"><path d="M2 12Q12 -3 22 12Q12 27 2 12Z M15 12a3 3 0 1 1-6 0a3 3 0 1 1 6 0"/></symbol>
 <symbol id="i-arrow" viewBox="0 0 24 24"><path d="M4 12h16m-6-6 6 6-6 6"/></symbol>
@@ -202,6 +262,7 @@ dialog form{margin-top:18px}
 </symbol>
 </svg>
 <section id="auth">
+ <button id="authTheme" class="themeSwitch" data-icon="moon">Theme</button>
  <div class="loginCard">
   <div class="hero">
    <div class="brand"></div>
@@ -231,7 +292,13 @@ dialog form{margin-top:18px}
    <button data-view="all" data-icon="folder">All files<span class="count"></span></button>
    <button data-view="mine" data-icon="files">My files<span class="count"></span></button>
    <button data-view="shared" data-icon="people">Shared with me<span class="count"></span></button>
+   <button data-view="favorites" data-icon="star">Favorites<span class="count"></span></button>
   </nav>
+  <div class="utilities">
+   <button id="activity" class="plain" data-icon="clock">Activity</button>
+   <button id="storage" class="plain" data-icon="storage">Storage<small id="used"></small></button>
+   <button id="theme" class="plain" data-icon="moon"><span id="themeLabel">Dark mode</span></button>
+  </div>
   <div class="profile"><div class="row"><span class="avatar" id="avatar"></span><span class="truncate" id="account"></span></div>
   <button id="logout" class="plain" data-icon="exit">Sign out</button></div>
  </aside>
@@ -244,10 +311,13 @@ dialog form{margin-top:18px}
     <div class="tools row"><div class="search" data-icon="search"><input type="search" id="search" placeholder="Search files" aria-label="Search by filename"></div>
     <select id="sort" aria-label="Sort files"><option value="new">Newest</option><option value="old">Oldest</option><option value="name">A–Z</option></select>
     <button id="refresh" class="icon" data-icon="refresh" aria-label="Refresh files" title="Refresh files"></button></div>
+    <div class="filters row"><select id="folder" aria-label="Filter by folder"><option value="">All folders</option></select>
+      <button class="link" id="clearSelection" hidden>Clear selection</button>
+      <small id="selectionHint">Select files to focus chat</small></div>
     <div id="list"></div>
    </section>
    <section class="card assistant" aria-label="Document questions">
-    <div class="row"><span class="spark" data-icon="spark"></span><div><h2>Ask your files</h2><small>All accessible documents</small></div><button class="plain" id="clearChat" hidden>Clear</button></div>
+    <div class="row"><span class="spark" data-icon="spark"></span><div><h2>Ask your files</h2><small id="scope" class="truncate">All accessible documents</small></div><button class="plain" id="clearChat" hidden>Clear</button></div>
     <div class="modelRow row">
      <label for="modelChoice">Model</label>
      <select id="modelChoice"><option value="qwen-1.5b">Qwen2.5 1.5B</option></select>
@@ -339,7 +409,7 @@ async function api(path,method='GET',body){
     const error=await r.json().catch(()=>({}))
     throw Error(typeof error.detail==='string'?error.detail:'Check your input and try again.')
   }
-  return path.endsWith('/download')?r.blob():r.json()
+  return path.includes('/download')?r.blob():r.json()
 }
 
 let register=false
@@ -396,11 +466,93 @@ $('accept').onclick=()=>run($('accept'),async()=>{
 })
 
 let files=[],view='all',poll,request=0
-const views={all:'All files',mine:'My files',shared:'Shared with me'}
-const inView=(file,key)=>key==='all'||(key==='mine'?file.mine:!file.mine)
+const views={all:'All files',mine:'My files',shared:'Shared with me',favorites:'Favorites'}
+const inView=(file,key)=>key==='all'||(key==='favorites'?file.favorite:key==='mine'?file.mine:!file.mine)
+let conversation=null,chatVersion=0
+const selected=new Set()
+function updateScope(){
+  const names=files.filter(f=>selected.has(f.id)).map(f=>f.name)
+  $('scope').textContent=names.length===0?'All accessible documents':names.length===1?names[0]:names.length+' selected files'
+  $('scope').title=names.join(', ')
+  $('clearSelection').hidden=!names.length
+  $('selectionHint').hidden=!!names.length
+}
+$('clearSelection').onclick=()=>{selected.clear();resetThread();render()}
+$('folder').onchange=render
+function themeLabel(){
+  $('themeLabel').textContent=document.documentElement.hasAttribute('data-dark')?'Light mode':'Dark mode'
+}
+$('theme').onclick=$('authTheme').onclick=()=>{
+  localStorage.theme=document.documentElement.toggleAttribute('data-dark')?'dark':'light'
+  themeLabel()
+}
+themeLabel()
+function bytes(n){
+  if(n<1024)return n+' B'
+  return n<1048576?(n/1024).toFixed(1)+' KB':(n/1048576).toFixed(2)+' MB'
+}
+const ownedBytes=()=>files.reduce((n,f)=>n+(f.mine?f.size:0),0)
+function folders(){return [...new Set(files.map(f=>f.folder).filter(Boolean))].sort()}
+async function organize(f,folder,favorite){
+  await api('files/'+f.id+'/organization','PUT',{folder,favorite:!!favorite})
+  await refresh()
+}
+function moveFile(f){
+  const box=modal('Move to folder')
+  const input=element('input')
+  input.value=f.folder
+  input.maxLength=60
+  input.placeholder='Enter a new or existing folder'
+  input.setAttribute('list','folderNames')
+  const list=element('datalist')
+  list.id='folderNames'
+  for(const name of folders())list.append(new Option(name,name))
+  const label=element('label','','Personal folder')
+  label.append(input)
+  const save=form('Save folder',async()=>{
+    await organize(f,input.value.trim(),f.favorite)
+    $('modal').close()
+  })
+  save.prepend(element('p','truncate',f.name),label,list,element('small','','Leave blank to remove the file from its folder. Only you see these folders.'))
+  box.append(save)
+  input.focus()
+}
+$('activity').onclick=()=>run($('activity'),async()=>{
+  const events=await api('activity')
+  const box=modal('Recent activity')
+  box.append(element('small','','Your actions and activity on files you own. Up to 100 events.'))
+  if(!events.length)box.append(element('p','event','No activity yet.'))
+  for(const event of events){
+    const row=element('div','event',event.action+' · '+displayName(event.name))
+    row.append(element('small','',event.actor+' · '+new Date(event.created*1000).toLocaleString()))
+    box.append(row)
+  }
+})
+$('storage').onclick=()=>run($('storage'),async()=>{
+  await refresh()
+  const box=modal('Storage')
+  const owned=files.filter(f=>f.mine).sort((a,b)=>b.size-a.size)
+  const total=ownedBytes()
+  box.append(element('div','metric',bytes(total)),element('small','',owned.length+' owned files · Shared files and AI models excluded'))
+  const groups=new Map()
+  for(const f of owned){
+    const type=f.name.split('.').pop().toUpperCase()
+    groups.set(type,(groups.get(type)||0)+f.size)
+  }
+  for(const [type,size] of groups){
+    const row=element('div','event',type+' · '+bytes(size))
+    const meter=element('div','meter'),bar=element('div')
+    bar.style.width=100*size/Math.max(1,total)+'%'
+    bar.style.background='var(--blue)'
+    meter.append(bar);row.append(meter);box.append(row)
+  }
+  if(owned.length)box.append(element('h3','event','Largest files'))
+  for(const f of owned.slice(0,5))box.append(element('div','event',f.name+' · '+bytes(f.size)))
+})
 function changeView(key){
   view=key
   $('search').value=''
+  $('folder').value=''
   render()
 }
 document.querySelectorAll('nav button').forEach(b=>b.onclick=()=>changeView(b.dataset.view))
@@ -413,12 +565,21 @@ async function refresh(){
   const data=await api('files')
   if(current!==request)return
   const visible=new Set(data.map(f=>f.id))
-  if(files.some(old=>!visible.has(old.id)))resetThread()
+  if(files.some(old=>!visible.has(old.id))){
+    for(const id of selected)if(!visible.has(id))selected.delete(id)
+    resetThread()
+  }
   files=data.map(f=>({...f,name:displayName(f.name)}))
+  const currentFolder=$('folder').value
+  const names=folders()
+  $('folder').replaceChildren(new Option('All folders',''),...names.map(name=>new Option(name,name)))
+  if(names.includes(currentFolder))$('folder').value=currentFolder
+  $('used').textContent=bytes(ownedBytes())
   render()
   if(files.some(f=>f.status==='processing'))poll=setTimeout(()=>run(null,refresh),2500)
 }
 function render(){
+  updateScope()
   for(const b of document.querySelectorAll('nav button')){
     const key=b.dataset.view
     b.classList.toggle('selected',key===view)
@@ -427,7 +588,7 @@ function render(){
   }
   $('heading').textContent=views[view]
   const query=$('search').value.trim().toLowerCase()
-  const shown=files.filter(f=>inView(f,view)&&f.name.toLowerCase().includes(query))
+  const shown=files.filter(f=>inView(f,view)&&f.name.toLowerCase().includes(query)&&(!$('folder').value||f.folder===$('folder').value))
   const order=$('sort').value
   shown.sort((a,b)=>order==='name'?a.name.localeCompare(b.name):order==='new'?b.id-a.id:a.id-b.id)
   $('summary').textContent=shown.length+(shown.length===1?' document':' documents')
@@ -435,9 +596,14 @@ function render(){
   if(shown.length)return
   const empty=element('div','empty')
   const shared=view==='shared'
-  empty.append(icon('folderArt'),element('h3','',query?'No matching files':shared?'No shared files yet':'Add your first document'),
-    element('small','',query?'Try a different filename.':shared?'Files people share with you will appear here.':'Drop a PDF, TXT or MD file here. Up to 10 MB.'))
-  if(query)empty.append(button('Clear search',()=>changeView(view),'link'))
+  if(view==='favorites'&&!query&&!$('folder').value){
+    empty.append(icon('star'),element('h3','','No favorites yet'),element('small','','Select the star on a file to save it here.'))
+    $('list').append(empty);return
+  }
+  const filtered=query||$('folder').value
+  empty.append(icon('folderArt'),element('h3','',filtered?'No matching files':shared?'No shared files yet':'Add your first document'),
+    element('small','',filtered?'Try a different filename or folder.':shared?'Files people share with you will appear here.':'Drop a PDF, image, TXT or MD file here. Up to 10 MB.'))
+  if(filtered)empty.append(button('Clear filters',()=>changeView(view),'link'))
   else if(!shared)empty.append(button('Choose file',()=>uploadDialog(),'','upload'))
   $('list').append(empty)
 }
@@ -454,13 +620,30 @@ function fileRow(f){
   const status=element('span','badge '+f.status,f.status[0].toUpperCase()+f.status.slice(1))
   if(f.status==='failed')status.title='Indexing failed. Check that the file contains readable text.'
   const meta=element('small','',f.mine?'You · ':'Shared · ')
-  meta.append(status)
-  info.append(title,meta)
+  meta.append(status,' · '+bytes(f.size))
+  const pick=element('input')
+  pick.type='checkbox'
+  pick.checked=selected.has(f.id)
+  pick.disabled=f.status!=='ready'
+  pick.setAttribute('aria-label','Ask about '+f.name)
+  pick.onchange=()=>{
+    if(pick.checked&&selected.size>=50){pick.checked=false;notify('Choose up to 50 documents.');return}
+    if(pick.checked)selected.add(f.id);else selected.delete(f.id)
+    resetThread();updateScope()
+  }
+  const tools=element('div','row fileTools')
+  const star=button((f.favorite?'Unfavorite ':'Favorite ')+f.name,()=>organize(f,f.folder,!f.favorite),f.favorite?'icon star':'icon','star')
+  star.setAttribute('aria-pressed',!!f.favorite)
+  if(f.favorite)star.firstChild.style.fill='currentColor'
+  const move=button(f.folder||'Move to folder',()=>moveFile(f),'plain folderName truncate','folder')
+  move.title='Move to folder · '+f.name
+  tools.append(star,move)
+  info.append(title,meta,tools)
   const actions=element('div','actions')
   actions.append(button('Download '+f.name,()=>download(f),'icon','download'))
   if(f.mine)actions.append(button('Manage access for '+f.name,()=>manage(f),'icon','people'),
     button('Delete '+f.name,()=>deleteFile(f),'icon danger','trash'))
-  row.append(element('span','fileIcon '+ext,ext.toUpperCase()),info,actions)
+  row.append(pick,element('span','fileIcon '+ext,ext.toUpperCase()),info,actions)
   return row
 }
 let previewUrl
@@ -471,10 +654,15 @@ $('preview').onclose=()=>{
   previewUrl=null
 }
 async function preview(f,page=1){
-  const blob=await api('files/'+f.id+'/download')
+  const blob=await api('files/'+f.id+'/download?preview=true')
   const pdf=f.name.toLowerCase().endsWith('.pdf')
-  const view=element(pdf?'iframe':'pre')
-  if(pdf){
+  const image=/\.(png|jpe?g)$/i.test(f.name)
+  const view=element(pdf?'iframe':image?'img':'pre')
+  if(image){
+    previewUrl=URL.createObjectURL(blob)
+    view.src=previewUrl
+    view.alt=f.name
+  }else if(pdf){
     previewUrl=URL.createObjectURL(blob.slice(0,blob.size,'application/pdf'))
     view.title=f.name
     view.src=previewUrl+'#page='+page
@@ -524,11 +712,11 @@ function uploadDialog(initial){
   const box=modal('Upload file')
   const input=element('input')
   input.type='file'
-  input.accept='.pdf,.txt,.md'
+  input.accept='.pdf,.txt,.md,.png,.jpg,.jpeg'
   input.setAttribute('aria-label','Choose document')
   const drop=element('label','drop')
   const selected=element('span','','Drop a file or browse')
-  drop.append(icon('upload'),selected,element('small','','PDF, TXT or MD · Maximum 10 MB'),input)
+  drop.append(icon('upload'),selected,element('small','','PDF, TXT, MD, PNG or JPEG · Maximum 10 MB · Automatic OCR'),input)
   let file
   function select(next){
     file=next
@@ -672,6 +860,7 @@ async function loadModels(){
   modelStatus()
 }
 $('modelChoice').onchange=()=>{
+  resetThread()
   sessionStorage.model=$('modelChoice').value
   modelStatus()
 }
@@ -689,6 +878,8 @@ $('installModel').onclick=()=>run($('installModel'),async()=>{
   }
 })
 function resetThread(){
+  conversation=null
+  chatVersion++
   $('clearChat').hidden=true
   const intro=element('p','muted','Ask a question about your files. Check the answer against the original passages in Sources.')
   const example='What are the main points?'
@@ -723,7 +914,10 @@ $('askForm').onsubmit=e=>{
   const waiting=setTimeout(()=>mode.textContent='Working on your answer. The first local run may need a model download.',15000)
   run($('askForm').querySelector('button'),async()=>{
     try{
-      const result=await api('ask','POST',{question,model})
+      const version=chatVersion
+      const result=await api('ask','POST',{question,model,conversation,file_ids:selected.size?[...selected]:null})
+      if(version!==chatVersion)return
+      conversation=result.conversation||null
       mode.textContent=result.mode==='excerpts'?'Matching passages':result.mode==='empty'?'':result.mode||''
       answer.textContent=result.answer
       if(!result.sources.length)return
