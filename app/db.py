@@ -14,6 +14,11 @@ CREATE INDEX IF NOT EXISTS attempts_ip ON login_attempts(ip);
 CREATE TABLE IF NOT EXISTS files(id INTEGER PRIMARY KEY AUTOINCREMENT, owner_id INTEGER, name TEXT,
   status TEXT DEFAULT 'processing');
 CREATE TABLE IF NOT EXISTS shares(file_id INTEGER, user_id INTEGER, PRIMARY KEY(file_id, user_id));
+CREATE TABLE IF NOT EXISTS organization(
+  user_id INTEGER, file_id INTEGER, folder TEXT DEFAULT '', favorite INTEGER DEFAULT 0,
+  PRIMARY KEY(user_id,file_id));
+CREATE TABLE IF NOT EXISTS activity(
+  id INTEGER PRIMARY KEY, actor INTEGER, file_id INTEGER, action TEXT, created INTEGER);
 CREATE TABLE IF NOT EXISTS links(file_id INTEGER, user_id INTEGER, digest TEXT UNIQUE,
   expires INTEGER, accepted INTEGER DEFAULT 0, PRIMARY KEY(file_id, user_id));
 CREATE TABLE IF NOT EXISTS chunks(id INTEGER PRIMARY KEY, file_id INTEGER, page INTEGER, text TEXT, vec BLOB);
