@@ -465,3 +465,126 @@ def test_answer_evaluation_checks_source_identity():
     assert score("14 days [2]", [2, 1], 1, "14 days") == (True, True, 1, 1)
     assert score("10 days [2]", [2, 1], 1, "14 days") == (False, False, 1, 1)
     assert score("14 days [0] [7]", [1], 1, "14 days") == (True, False, 0, 2)
+
+
+def test_saved_chat_is_private_and_deleted_with_file(invitation):
+    owner, reader, recipient, url = invitation
+    fid = int(url.split("/")[-1])
+    req = {"question": "flower?", "file_ids": [fid]}
+    first = client.post("/api/ask", headers=owner, json=req).json()
+    token = first["conversation"]
+    path = "/api/chats/" + token
+    assert client.get("/api/chats").status_code == 401
+    assert client.get(path, headers=reader).status_code == 404
+    assert client.delete(path, headers=reader).status_code == 404
+    assert client.get("/api/chats", headers=reader).json() == []
+    second = client.post("/api/ask", headers=owner, json={**req, "conversation": token}).json()
+    assert second["conversation"] == token
+    title = client.get("/api/chats", headers=owner).json()[0]
+    assert title["count"] == 2 and title["title"] == req["question"]
+    saved = client.get(path, headers=owner).json()
+    assert saved["file_ids"] == [fid] and len(saved["turns"]) == 2
+    assert saved["turns"][0]["sources"] == first["sources"]
+    client.delete(url, headers=owner)
+    assert client.get(path, headers=owner).status_code == 404
+    with db() as c:
+        assert not c.execute("SELECT 1 FROM turns WHERE chat_id=?", (token,)).fetchone()
+
+
+def test_reader_cannot_reopen_revoked_chat_or_citation(invitation):
+    owner, reader, recipient, url = invitation
+    client.post(url + "/share", headers=owner, json=recipient)
+    data = client.post("/api/ask", headers=reader, json={"question": "iris"}).json()
+    cid = data["sources"][0]["chunk_id"]
+    chat = "/api/chats/" + data["conversation"]
+    assert client.get(chat, headers=reader).status_code == 200
+    client.post(url + "/revoke", headers=owner, json=recipient)
+    assert client.get("/api/chats", headers=reader).json() == []
+    assert client.get(chat, headers=reader).status_code == 404
+    assert client.get(url + f"/citations/{cid}", headers=reader).status_code == 404
+
+
+def test_stream_stops_after_revocation(invitation, monkeypatch):
+    import json
+    owner, reader, recipient, url = invitation
+    client.post(url + "/share", headers=owner, json=recipient)
+
+    def stream(*args):
+        yield "First"
+        client.post(url + "/revoke", headers=owner, json=recipient)
+        yield "private answer"
+
+    monkeypatch.setattr(rag.generation, "completion", stream)
+    r = client.post("/api/ask", headers=reader, json={"question": "iris", "stream": True})
+    events = [json.loads(line) for line in r.iter_lines()]
+    assert events[0] == {"delta": "First"} and "error" in events[-1]
+    assert "private answer" not in r.text
+    with db() as c:
+        assert not c.execute("SELECT 1 FROM chat_files WHERE file_id=?", (url.split("/")[-1],)).fetchone()
+
+
+def test_one_click_summary_is_scoped_and_streamed(invitation, monkeypatch):
+    import json
+    owner, reader, _, url = invitation
+    fid = int(url.split("/")[-1])
+    request = {"question": "summary", "summary": True, "stream": True}
+    assert client.post("/api/ask", headers=owner, json=request).status_code == 400
+    request["file_ids"] = [fid]
+    assert client.post("/api/ask", headers=reader, json=request).status_code == 404
+
+    def stream(question, hits, key):
+        assert question == rag.generation.SUMMARY
+        assert [h["file_id"] for h in hits] == [fid]
+        yield "An iris"
+        yield " [1]."
+
+    monkeypatch.setattr(rag.generation, "completion", stream)
+    r = client.post("/api/ask", headers=owner, json=request)
+    events = [json.loads(line) for line in r.iter_lines()]
+    assert [event["delta"] for event in events[:-1]] == ["An iris", " [1]."]
+    assert events[-1]["answer"] == "An iris [1]."
+    path = "/api/chats/" + events[-1]["conversation"]
+    assert client.delete(path, headers=owner).status_code == 200
+    assert client.get(path, headers=owner).status_code == 404
+
+
+def test_citation_alignment_requires_unique_match():
+    from app.highlight import locate
+    assert locate("a red\nrose blooms", "red rose") == (2, 10)
+    assert locate("red rose red rose", "red rose") is None
+    assert locate("red rose", "blue rose") is None
+
+
+def test_interrupted_response_closes_generator():
+    import asyncio
+    from app.main import AnswerStream
+    closed = []
+
+    def events():
+        try:
+            yield "part"
+            yield "more"
+        finally:
+            closed.append(True)
+
+    async def disconnected(self, scope, receive, send):
+        assert next(self.events) == "part"
+        raise asyncio.CancelledError
+
+    from unittest.mock import patch
+    with patch("app.main.StreamingResponse.__call__", disconnected):
+        with pytest.raises(asyncio.CancelledError):
+            asyncio.run(AnswerStream(events())({}, None, None))
+    assert closed == [True]
+
+
+def test_summary_samples_beginning_and_end(invitation):
+    owner, reader, _, url = invitation
+    fid = int(url.split("/")[-1])
+    with db() as c:
+        uid = c.execute("SELECT owner_id FROM files WHERE id=?", (fid,)).fetchone()[0]
+        for page in range(2, 13):
+            c.execute("INSERT INTO chunks(file_id,page,text) VALUES(?,?,?)", (fid, page, f"Page {page}"))
+    hits = rag.summary_passages(uid, fid)
+    assert len(hits) == 6 and hits[0]["page"] == 1 and hits[-1]["page"] == 12
+    assert not rag.summary_passages(-1, fid)
