@@ -208,6 +208,22 @@ html[data-dark]{color-scheme:dark;--ink:#eceefa;--dim:#b3bbd3;--line:#343b52;--b
  .file .fileIcon{align-self:start}.file input{align-self:start;margin:10px 0}
  .utilities svg.i{width:15px}.tools{padding:10px}
 }
+.fileTools{flex-wrap:wrap}
+.fileTools .summarize{color:var(--blue);font-weight:600}
+.assistant .chatBar{padding:0 18px 10px;gap:6px;flex-wrap:wrap}
+.chatBar button{padding:6px 9px;font-size:12px}
+#thread button.cite{display:inline-flex;padding:1px 5px;margin:1px 2px;vertical-align:baseline;background:var(--wash);color:var(--blue);border:none;border-radius:5px}
+#thread .question{overflow-wrap:anywhere}
+#thread .mode{line-height:1.45}
+#viewer .evidence{background:var(--bg);padding:12px;max-height:24vh;overflow:auto;border-radius:8px;white-space:pre-wrap;overflow-wrap:anywhere;margin:10px 0}
+#viewer .highlightPage{overflow:auto;max-height:53dvh}
+#viewer .highlightPage img{width:100%;max-height:none;margin:0}
+mark{background:#ffe588;color:#272218;border-radius:2px}
+.savedChat{border-bottom:1px solid var(--line);padding:10px 0}
+.savedChat button:first-child{display:block;min-width:0;flex:1;text-align:left;padding:6px;color:var(--ink)}
+.savedChat small{display:block;margin-top:5px;font-weight:400}
+.composer button.stop{background:#be3450;color:white}
+@media(max-width:550px){.assistant{min-height:490px}.fileTools .folderName{max-width:105px}}
 </style>
 <script>if(localStorage.theme==='dark'||(!localStorage.theme&&matchMedia('(prefers-color-scheme: dark)').matches))document.documentElement.setAttribute('data-dark','')</script>
 </head>
@@ -317,7 +333,8 @@ html[data-dark]{color-scheme:dark;--ink:#eceefa;--dim:#b3bbd3;--line:#343b52;--b
     <div id="list"></div>
    </section>
    <section class="card assistant" aria-label="Document questions">
-    <div class="row"><span class="spark" data-icon="spark"></span><div><h2>Ask your files</h2><small id="scope" class="truncate">All accessible documents</small></div><button class="plain" id="clearChat" hidden>Clear</button></div>
+    <div class="row"><span class="spark" data-icon="spark"></span><div><h2>Ask your files</h2><small id="scope" class="truncate">All accessible documents</small></div></div>
+    <div class="row chatBar"><button id="saved" data-icon="clock">Saved chats</button><button class="plain" id="clearChat" hidden>+ New chat</button></div>
     <div class="modelRow row">
      <label for="modelChoice">Model</label>
      <select id="modelChoice"><option value="qwen-1.5b">Qwen2.5 1.5B</option></select>
@@ -327,7 +344,8 @@ html[data-dark]{color-scheme:dark;--ink:#eceefa;--dim:#b3bbd3;--line:#343b52;--b
     <div id="thread" aria-live="polite"></div>
     <form id="askForm">
      <div class="composer"><textarea id="question" aria-label="Question" placeholder="Ask a question…" rows="2" maxlength="2000" required></textarea>
-      <button class="primary" aria-label="Send question" data-icon="up"></button></div>
+      <button class="primary" aria-label="Send question" data-icon="up"></button>
+      <button type="button" class="stop" id="stop" hidden>Stop</button></div>
     </form>
    </section>
   </div>
@@ -393,14 +411,14 @@ function button(label,action,cls='',symbol=''){
   b.onclick=()=>run(b,action)
   return b
 }
-async function api(path,method='GET',body){
+async function api(path,method='GET',body,signal){
   const headers={}
   if(sessionStorage.token)headers.Authorization='Bearer '+sessionStorage.token
   if(body && !(body instanceof FormData)){
     headers['Content-Type']='application/json'
     body=JSON.stringify(body)
   }
-  const r=await fetch('/api/'+path,{method,body,headers,cache:'no-store'})
+  const r=await fetch('/api/'+path,{method,body,headers,cache:'no-store',signal})
   if(!r.ok){
     if(r.status===401 && sessionStorage.token){
       signOut()
@@ -409,7 +427,9 @@ async function api(path,method='GET',body){
     const error=await r.json().catch(()=>({}))
     throw Error(typeof error.detail==='string'?error.detail:'Check your input and try again.')
   }
-  return path.includes('/download')?r.blob():r.json()
+  if(r.headers.get('content-type')?.includes('ndjson'))return r.body
+  if(r.status===204)return null
+  return path.includes('/download')||path.includes('/citations/')?r.blob():r.json()
 }
 
 let register=false
@@ -638,6 +658,7 @@ function fileRow(f){
   const move=button(f.folder||'Move to folder',()=>moveFile(f),'plain folderName truncate','folder')
   move.title='Move to folder · '+f.name
   tools.append(star,move)
+  if(f.status==='ready')tools.append(button('Summarize',()=>summarize(f),'plain summarize','spark'))
   info.append(title,meta,tools)
   const actions=element('div','actions')
   actions.append(button('Download '+f.name,()=>download(f),'icon','download'))
@@ -877,11 +898,13 @@ $('installModel').onclick=()=>run($('installModel'),async()=>{
     modelStatus()
   }
 })
+let pending=null
 function resetThread(){
+  pending?.abort()
   conversation=null
   chatVersion++
   $('clearChat').hidden=true
-  const intro=element('p','muted','Ask a question about your files. Check the answer against the original passages in Sources.')
+  const intro=element('p','muted','Ask a question or summarize a file. Select a citation to read the highlighted passage. Completed answers are saved in your account.')
   const example='What are the main points?'
   $('thread').replaceChildren(intro,button(example,()=>{
     $('question').value=example
@@ -889,50 +912,195 @@ function resetThread(){
   }))
 }
 $('clearChat').onclick=resetThread
+$('stop').onclick=()=>pending?.abort()
+
+async function openCitation(s){
+  const name=displayName(s.name)
+  const path='files/'+s.file_id
+  const viewer=$('viewer')
+  const excerpt=element('div','evidence')
+  let notice='Cited passage'
+  let marked=null
+  if(/\.(txt|md)$/i.test(name)){
+    const file=await api(path+'/download?preview=true')
+    const text=(await file.text()).replace(/\s+/g,' ').trim()
+    const pos=text.indexOf(s.text)
+    if(pos>=0){
+      excerpt.append(text.slice(Math.max(0,pos-160),pos),element('mark','',s.text),
+        text.slice(pos+s.text.length,pos+s.text.length+160))
+    }
+  }else{
+    const blob=await api(path+'/citations/'+s.chunk_id)
+    if(blob){
+      marked=element('div','highlightPage')
+      const img=element('img')
+      previewUrl=URL.createObjectURL(blob)
+      img.src=previewUrl
+      img.alt='Page '+s.page+' with highlighted evidence'
+      marked.append(img)
+      notice='Highlighted on page '+s.page
+    }else notice='Exact page position unavailable. Extracted passage shown below.'
+  }
+  if(!excerpt.childNodes.length)excerpt.append(element('mark','',s.text))
+  $('previewTitle').textContent=name+' · Page '+s.page
+  viewer.replaceChildren(element('small','',notice))
+  if(marked)viewer.append(marked)
+  viewer.append(excerpt,button('Open original',async()=>{
+    if(previewUrl)URL.revokeObjectURL(previewUrl)
+    previewUrl=null
+    await preview({id:s.file_id,name},s.page)
+  },'','eye'))
+  $('preview').showModal()
+  excerpt.querySelector('mark').scrollIntoView({block:'nearest'})
+}
+
+function addTurn(question){
+  if($('clearChat').hidden)$('thread').replaceChildren()
+  $('clearChat').hidden=false
+  const turn=element('article')
+  const mode=element('small','mode','Finding sources…')
+  const answer=element('p')
+  turn.append(element('p','question',question),mode,answer)
+  $('thread').append(turn)
+  return {turn,mode,answer}
+}
+function finishTurn(ui,result){
+  const {turn,mode,answer}=ui
+  mode.textContent=result.mode==='excerpts'?'Matching passages':result.mode==='empty'?'':result.mode||''
+  if(result.question?.startsWith('Summary of '))mode.append(' · Overview from up to six passages')
+  answer.replaceChildren()
+  for(const part of result.answer.split(/(\[\d+\])/)){
+    const source=/^\[\d+\]$/.test(part)&&result.sources[Number(part.slice(1,-1))-1]
+    if(source){
+      const link=button(part,()=>openCitation(source),'cite')
+      link.title=displayName(source.name)+' · Page '+source.page
+      link.setAttribute('aria-label','Open citation '+source.n)
+      answer.append(link)
+    }else answer.append(part)
+  }
+  if(!result.sources.length)return
+  const sources=element('details')
+  sources.append(element('summary','','Sources ('+result.sources.length+')'))
+  sources.open=result.mode==='excerpts'
+  for(const s of result.sources){
+    sources.append(button('['+s.n+'] '+displayName(s.name)+' · Page '+s.page,()=>openCitation(s),'','eye'),
+      element('p','passage',s.text))
+  }
+  turn.append(sources)
+}
+async function readStream(body,ui,version){
+  const reader=body.pipeThrough(new TextDecoderStream()).getReader()
+  let buffer=''
+  while(true){
+    const {value,done}=await reader.read()
+    if(done)throw Error('Connection interrupted. Please ask again.')
+    if(version!==chatVersion){await reader.cancel();return}
+    buffer+=value
+    const lines=buffer.split('\n')
+    buffer=lines.pop()
+    for(const line of lines){
+      if(!line)continue
+      const event=JSON.parse(line)
+      if(event.error)throw Error(event.error)
+      if(event.delta!==undefined){
+        ui.mode.textContent='Generating…'
+        ui.answer.append(event.delta)
+        $('thread').scrollTop=$('thread').scrollHeight
+      }else return event
+    }
+  }
+}
+
+async function sendQuestion(question,summary=false){
+  if(!question||pending||!selectedModel()?.installed||$('modelChoice').disabled)return
+  const model=$('modelChoice').value
+  const send=$('askForm').querySelector('button')
+  const version=chatVersion
+  pending=new AbortController()
+  $('modelChoice').disabled=true
+  $('saved').disabled=true
+  send.hidden=send.disabled=true
+  $('stop').hidden=false
+  const ui=addTurn(question)
+  $('thread').scrollTop=$('thread').scrollHeight
+  $('question').value=''
+  try{
+    const body=await api('ask','POST',{question,model,conversation,summary,stream:true,
+      file_ids:selected.size?[...selected]:null},pending.signal)
+    const result=await readStream(body,ui,version)
+    if(version!==chatVersion||!result)return
+    conversation=result.conversation||conversation
+    finishTurn(ui,{...result,question})
+  }catch(error){
+    ui.mode.textContent=''
+    ui.answer.textContent=error.name==='AbortError'?'Response stopped.':error.message
+  }finally{
+    pending=null
+    $('modelChoice').disabled=false
+    $('saved').disabled=false
+    send.hidden=send.disabled=false
+    $('stop').hidden=true
+    if(version===chatVersion)$('thread').scrollTop=ui.turn.offsetTop-$('thread').offsetTop
+  }
+}
+async function summarize(file){
+  if(pending)return notify('Finish or stop the current response first.')
+  if(!selectedModel()?.installed)return notify('Choose an installed model first.')
+  selected.clear()
+  selected.add(file.id)
+  resetThread()
+  render()
+  $('thread').closest('section').scrollIntoView({block:'nearest'})
+  await sendQuestion('Summary of '+file.name,true)
+}
+
+async function resume(id){
+  const chat=await api('chats/'+id)
+  if(!models.some(m=>m.id===chat.model&&m.installed))throw Error('The saved model is unavailable.')
+  await refresh()
+  if(chat.file_ids.some(id=>!files.some(f=>f.id===id)))throw Error('Document access changed.')
+  resetThread()
+  selected.clear()
+  chat.file_ids.forEach(fid=>selected.add(fid))
+  $('modelChoice').value=chat.model
+  sessionStorage.model=chat.model
+  modelStatus()
+  render()
+  conversation=chat.id
+  for(const turn of chat.turns)finishTurn(addTurn(turn.question),turn)
+  $('modal').close()
+  $('thread').scrollTop=$('thread').scrollHeight
+  $('question').focus()
+}
+async function historyDialog(){
+  const chats=await api('chats')
+  const box=modal('Saved chats')
+  if(!chats.length)box.append(element('p','event','No saved chats yet.'))
+  for(const chat of chats){
+    const row=element('div','between savedChat')
+    const open=button(chat.title,()=>resume(chat.id),'plain truncate')
+    open.append(element('small','truncate',new Date(chat.updated*1000).toLocaleString()+' · '+chat.count+' answers'))
+    row.append(open,button('Delete conversation',()=>{
+      const confirm=modal('Delete conversation?')
+      confirm.append(element('p','event',chat.title),button('Delete permanently',async()=>{
+        await api('chats/'+chat.id,'DELETE')
+        if(chat.id===conversation)resetThread()
+        await historyDialog()
+      },'danger'),button('Cancel',historyDialog,'plain'))
+    },'icon danger','trash'))
+    box.append(row)
+  }
+}
+$('saved').onclick=()=>run($('saved'),historyDialog)
 $('question').onkeydown=e=>{
   if(e.key==='Enter'&&!e.shiftKey&&!e.isComposing){
     e.preventDefault()
-    if(!$('askForm').querySelector('button').disabled)$('askForm').requestSubmit()
+    if(!pending)$('askForm').requestSubmit()
   }
 }
 $('askForm').onsubmit=e=>{
   e.preventDefault()
-  const question=$('question').value.trim()
-  if(!question||!selectedModel()?.installed||$('modelChoice').disabled)return
-  const model=$('modelChoice').value
-  $('modelChoice').disabled=true
-  const thread=$('thread')
-  if($('clearChat').hidden)thread.replaceChildren()
-  $('clearChat').hidden=false
-  const turn=element('article')
-  const mode=element('small','mode','Finding sources and generating an answer…')
-  const answer=element('p')
-  turn.append(element('p','question',question),mode,answer)
-  thread.append(turn)
-  thread.scrollTop=thread.scrollHeight
-  $('question').value=''
-  const waiting=setTimeout(()=>mode.textContent='Working on your answer. The first local run may need a model download.',15000)
-  run($('askForm').querySelector('button'),async()=>{
-    try{
-      const version=chatVersion
-      const result=await api('ask','POST',{question,model,conversation,file_ids:selected.size?[...selected]:null})
-      if(version!==chatVersion)return
-      conversation=result.conversation||null
-      mode.textContent=result.mode==='excerpts'?'Matching passages':result.mode==='empty'?'':result.mode||''
-      answer.textContent=result.answer
-      if(!result.sources.length)return
-      const sources=element('details')
-      sources.append(element('summary','','Sources ('+result.sources.length+')'))
-      sources.open=result.mode==='excerpts'
-      for(const s of result.sources){
-        const f={id:s.file_id,name:displayName(s.name)}
-        sources.append(button('['+s.n+'] '+f.name+' · Page '+s.page,()=>preview(f,s.page),'','eye'),
-          element('p','passage',s.text))
-      }
-      turn.append(sources)
-    }catch(error){mode.textContent='';answer.textContent=error.message}
-    finally{$('modelChoice').disabled=false;clearTimeout(waiting);thread.scrollTop=turn.offsetTop-thread.offsetTop}
-  })
+  sendQuestion($('question').value.trim())
 }
 function start(){
   $('auth').hidden=true
