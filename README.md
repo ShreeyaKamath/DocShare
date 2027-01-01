@@ -27,7 +27,7 @@ Activate the environment with `.\.venv\Scripts\Activate.ps1` in PowerShell or `s
 ```sh
 python -m pip install -r requirements.txt
 python -m app.generation --setup
-python -m uvicorn app.main:app --reload --no-proxy-headers
+python -m uvicorn app.main:app --reload --no-proxy-headers --no-access-log
 ```
 
 Open [DocShare](http://127.0.0.1:8000), create an account, and upload a document. Once its status is **Ready**, ask a question. Local OCR runs on uploaded images (up to 16 megapixels) and PDF pages with no extractable text. Check OCR results against the original, especially for formulas, handwriting, or low-resolution scans.
@@ -102,17 +102,26 @@ Direct access and accepted, unexpired invitations combine. To remove a permissio
 | Document processing | pypdf, PDFium, RapidOCR, Pillow, FastEmbed | Text extraction, local OCR, and embeddings with `BAAI/bge-small-en-v1.5` |
 | Hybrid search | NumPy, SQLite FTS5 | Semantic reranking, keyword matching, and page diversity |
 | Answer generation | Qwen2.5, SmolLM2, llama-cpp-python, optional Claude API | Local generation by default, with retrieved sources |
-| Testing and deployment | pytest, Docker, GitHub Actions | Permission tests, container builds, and startup checks |
+| Testing and deployment | pytest, Playwright, Docker Compose, GitHub Actions | Permission tests, browser flows, container builds, and health checks |
 
-## Docker
+## Docker Compose
 
 ```sh
-docker build -t docshare .
-docker run --rm -v docshare-models:/app/models docshare python -m app.generation --setup
-docker run --rm -p 127.0.0.1:8080:8000 -v docshare-data:/app/data -v docshare-models:/app/models docshare
+docker compose build
+docker compose run --rm docshare python -m app.generation --setup
+docker compose up -d --wait
+docker compose ps
 ```
 
-Open [DocShare on port 8080](http://127.0.0.1:8080). The named volumes persist files, SQLite data, and model downloads separately from the Python setup.
+Open [DocShare on port 8080](http://127.0.0.1:8080). Compose binds to localhost. Set `DOCSHARE_PORT` to change the host port. The first setup downloads the models. Later starts reuse the `docshare-models` volume. The `docshare-data` volume holds the database and uploads. A Python installation outside Docker has its own data directory.
+
+Use `docker compose down` to stop the service and preserve both volumes. Back up the data volume before an upgrade. To update after pulling changes, run `docker compose up -d --build --wait`.
+
+### Monitoring
+
+- `GET /health/live` checks whether the server responds.
+- `GET /health/ready` checks SQLite, the full-text index, and temporary writes in the uploads directory. It returns HTTP 503 if a check fails. Docker uses this probe. It does not load models or contact Claude.
+- `docker compose logs -f docshare` shows request methods, route templates, status codes, and durations in milliseconds. The request logger omits query strings, path values, credentials, and request bodies. Keep Uvicorn's default access log disabled to avoid duplicate raw URLs.
 
 ## Tests and evaluation
 
@@ -122,7 +131,17 @@ python -m eval.run
 python -m eval.answers
 ```
 
-Tests use temporary storage and mock the models. [GitHub Actions](.github/workflows/tests.yml) builds the image, runs pytest offline, and checks server startup.
+Tests use temporary storage and mock the models. [GitHub Actions](.github/workflows/tests.yml) builds the image, runs pytest offline, checks Compose readiness, and exercises sharing and revocation in Chromium.
+
+Run the browser check from the repository root with port 8277 available.
+
+```sh
+python -m pip install -r tests/requirements.txt
+python -m playwright install chromium
+python tests/browser.py
+```
+
+If Microsoft Edge is already installed, skip the Chromium download and run `python tests/browser.py --channel msedge`. The test uses two browser contexts and a temporary database. It checks desktop sharing, mobile chat, citation access, revocation, and sign-out. Model responses are simulated for this test.
 
 The evaluation uses real embeddings and [24 questions over 12 synthetic documents](eval/data.py). The local run produced these results:
 
