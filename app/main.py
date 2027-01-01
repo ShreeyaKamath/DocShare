@@ -8,7 +8,8 @@ load_dotenv()
 from fastapi import BackgroundTasks, Depends, FastAPI, Header, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, StreamingResponse, Response
 from pydantic import BaseModel, Field
-from . import generation, memory, rag
+from . import generation, memory, rag, study
+from typing import Literal
 from .db import db, DATA, VISIBLE, ACTIVE, DOWNLOAD, ASK
 
 app = FastAPI(title="DocShare")
@@ -51,6 +52,7 @@ class Question(BaseModel):
     model: str = generation.DEFAULT
     file_ids: list[int] | None = Field(default=None, min_length=1, max_length=50)
     conversation: str | None = Field(default=None, max_length=64)
+    task: Literal["notes", "compare"] | None = None
     summary: bool = False
     stream: bool = False
 
@@ -186,6 +188,8 @@ def files(uid=Depends(user), trash: bool = False):
     with db() as c:
         rows = c.execute(f"""SELECT f.id,f.name,f.status,f.owner_id=:u AS mine,
                 ({DOWNLOAD}) AS can_download, ({ASK}) AS can_ask,
+                CASE WHEN ({ASK}) THEN (SELECT group_concat(text,' ') FROM
+                    (SELECT text FROM chunks WHERE file_id=f.id ORDER BY id LIMIT 5)) END AS sample,
                 coalesce(o.folder,'') AS folder, coalesce(o.favorite,0) AS favorite
                 FROM files f LEFT JOIN organization o ON o.file_id=f.id AND o.user_id=:u
                 WHERE {rule}""",
@@ -196,7 +200,9 @@ def files(uid=Depends(user), trash: bool = False):
             size = disk_path(r).stat().st_size
         except FileNotFoundError:
             size = 0
-        result.append(dict(r, size=size))
+        item = dict(r, size=size)
+        item["tags"] = study.tags(item.pop("sample") or "")
+        result.append(item)
     return result
 
 @app.put("/api/files/{fid}/organization")
@@ -503,6 +509,22 @@ def delete_chat(token: str, uid=Depends(user)):
     return {"ok": True}
 
 
+@app.get("/api/files/{fid}/practice/{index}")
+def practice(fid: int, index: int, reveal: bool = False, uid=Depends(user)):
+    with db() as c:
+        get_file(c, fid, uid, rule=ASK)
+    deck = study.cards(rag.summary_passages(uid, fid))
+    if not 0 <= index < len(deck):
+        raise HTTPException(404, "No practice card available. Try a document with longer sentences.")
+    prompt, answer, hit = deck[index]
+    with db() as c:
+        get_file(c, fid, uid, rule=ASK)
+    result = {"prompt": prompt, "count": len(deck)}
+    if reveal:
+        result.update(answer=answer, source=memory.sources([hit])[0])
+    return result
+
+
 @app.post("/api/ask")
 def ask(x: Question, authorization: str = Header(""), uid=Depends(user)):
     cloud = x.model == "claude" and os.getenv("ANTHROPIC_API_KEY")
@@ -511,6 +533,12 @@ def ask(x: Question, authorization: str = Header(""), uid=Depends(user)):
     if not cloud and x.model != generation.DEFAULT and not generation.installed(x.model):
         raise HTTPException(409, "Install this model before asking a question.")
     ids = sorted(set(x.file_ids or []))
+    if x.task and x.summary:
+        raise HTTPException(400, "Choose one study action")
+    if x.task == "compare" and len(ids) != 2:
+        raise HTTPException(400, "Select two different files to compare")
+    if x.task == "notes" and len(ids) != 1:
+        raise HTTPException(400, "Select one file for study notes")
     if x.summary and len(ids) != 1:
         raise HTTPException(400, "Choose one file to summarize")
     if ids:
@@ -518,15 +546,26 @@ def ask(x: Question, authorization: str = Header(""), uid=Depends(user)):
             for fid in ids:
                 get_file(c, fid, uid, rule=ASK)
     scope = (uid, tuple(ids), x.model)
-    turns = [] if x.summary else memory.load(x.conversation, scope)
+    turns = [] if x.summary or x.task else memory.load(x.conversation, scope)
     query = x.question
     if turns:
         query += " " + turns[-1][0]
-    if x.summary:
+    if x.task == "compare":
+        hits, names = [], []
+        for label, fid in zip("AB", ids):
+            passages = rag.summary_passages(uid, fid, limit=3)
+            if not passages:
+                raise HTTPException(409, "Both documents must have readable passages")
+            names.append(label + " · " + passages[0]["name"].replace("%20", " "))
+            hits.extend(dict(h, label=f"Document {label}: ") for h in passages)
+        x.question = "Compare " + " and ".join(names)
+        question = generation.COMPARE
+    elif x.summary or x.task == "notes":
         hits = rag.summary_passages(uid, ids[0])
-        question = generation.SUMMARY
+        question = generation.SUMMARY if x.summary else generation.NOTES
         if hits:
-            x.question = "Summary of " + hits[0]["name"].replace("%20", " ")
+            title = "Summary of " if x.summary else "Study notes for "
+            x.question = title + hits[0]["name"].replace("%20", " ")
     else:
         hits, question = rag.search(uid, query, k=3, include_query=True, file_ids=ids or None)
     if turns:
@@ -547,6 +586,12 @@ def ask(x: Question, authorization: str = Header(""), uid=Depends(user)):
         denied = {"answer": "Document access changed. Please ask again.", "sources": []}
         if not allowed():
             return denied
+        if x.task and hits:
+            points = study.cited_points(answer, hits)
+            if points:
+                answer = points
+            else:
+                answer, mode = study.extracts(hits), "Source extracts"
         token = None
         if hits and mode != "excerpts":
             token = memory.remember(scope, turns, x.question, answer, hits, mode)
@@ -576,7 +621,8 @@ def ask(x: Question, authorization: str = Header(""), uid=Depends(user)):
                         yield json.dumps({"error": "Access changed. Response stopped."}) + "\n"
                         return
                     parts.append(part)
-                    yield json.dumps({"delta": part}) + "\n"
+                    if not x.task:
+                        yield json.dumps({"delta": part}) + "\n"
             answer = generation.clean_citations("".join(parts).strip(), hits)
             if not answer:
                 raise ValueError("Empty response")
