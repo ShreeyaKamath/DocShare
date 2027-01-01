@@ -33,6 +33,7 @@ CREATE INDEX IF NOT EXISTS turns_by_chat ON turns(chat_id, id);
 CREATE TABLE IF NOT EXISTS links(file_id INTEGER, user_id INTEGER, digest TEXT UNIQUE,
   expires INTEGER, accepted INTEGER DEFAULT 0, PRIMARY KEY(file_id, user_id));
 CREATE TABLE IF NOT EXISTS chunks(id INTEGER PRIMARY KEY, file_id INTEGER, page INTEGER, text TEXT, vec BLOB);
+CREATE INDEX IF NOT EXISTS chunks_by_file ON chunks(file_id, id);
 CREATE VIRTUAL TABLE IF NOT EXISTS chunks_fts USING fts5(text);
 """
 
