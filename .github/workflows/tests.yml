@@ -14,15 +14,29 @@ jobs:
         with:
           persist-credentials: false
       - name: Build DocShare
-        run: docker build -t docshare:test .
+        run: |
+          docker compose config --quiet
+          docker compose build
       - name: Run tests in the image
         run: |
           docker run --rm --network none -v "$PWD/tests:/app/tests:ro" \
-            docshare:test python -m pytest -p no:cacheprovider
-      - name: Check server startup
+            docshare:local python -m pytest -p no:cacheprovider
+      - name: Check Compose deployment and readiness
         run: |
-          docker run -d --name docshare -p 127.0.0.1:8000:8000 docshare:test
-          trap 'docker logs docshare; docker rm -f docshare' EXIT
-          curl --fail --retry 20 --retry-all-errors --retry-delay 1 --max-time 5 \
-            --output "$RUNNER_TEMP/home.html" http://127.0.0.1:8000/
+          trap 'docker compose logs; docker compose down' EXIT
+          docker compose up -d --wait --wait-timeout 90
+          curl -fsS http://127.0.0.1:8080/health/ready
+          curl -fsS -o "$RUNNER_TEMP/home.html" http://127.0.0.1:8080/
           grep -q '<title>DocShare</title>' "$RUNNER_TEMP/home.html"
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Check sharing and revocation in Chromium
+        run: |
+          python -m pip install -r tests/requirements.txt
+          python -m playwright install --with-deps chromium
+          docker run -d --name browser-fixture -p 127.0.0.1:8277:8000 \
+            -v "$PWD/tests:/app/tests:ro" docshare:local \
+            python -m uvicorn browser_app:app --app-dir tests --host 0.0.0.0 --no-access-log --no-proxy-headers
+          trap 'docker logs browser-fixture; docker rm -f browser-fixture' EXIT
+          python tests/browser.py --container
