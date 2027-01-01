@@ -31,7 +31,8 @@ def server(container, temp):
                     if b"docshare-browser" not in response.read():
                         raise RuntimeError("Expected the isolated test server")
                     break
-            except URLError:
+            # Docker can reset connections before Uvicorn binds its port.
+            except (URLError, ConnectionError, TimeoutError):
                 time.sleep(0.5)
         else:
             raise RuntimeError("Browser fixture unavailable on port 8277")
