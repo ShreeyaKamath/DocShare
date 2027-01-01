@@ -250,6 +250,14 @@ mark{background:#ffe588;color:#272218;border-radius:2px}
 #security{padding:7px}
 #viewer .pager{justify-content:center;flex-wrap:wrap}
 #viewer .pager button{margin:0}
+.tags{display:flex;flex-wrap:wrap;gap:5px;margin-top:5px}
+.fileInfo .tags button{color:var(--blue);background:var(--wash);font-size:11px;padding:2px 7px;border-radius:8px}
+#study{color:var(--blue);background:var(--wash)}
+.studyActions{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.practice{background:var(--bg);border-radius:14px;padding:20px;line-height:1.65;overflow-wrap:anywhere}
+.studyBox{padding-top:14px;grid-template-columns:minmax(0,1fr)}
+.studyBox .row{flex-wrap:wrap}
+.studyBox button{white-space:normal}
 </style>
 <script>if(localStorage.theme==='dark'||(!localStorage.theme&&matchMedia('(prefers-color-scheme: dark)').matches))document.documentElement.setAttribute('data-dark','')</script>
 </head>
@@ -355,7 +363,7 @@ mark{background:#ffe588;color:#272218;border-radius:2px}
    <button class="primary" id="upload" data-icon="upload">Upload files</button></header>
   <div class="columns">
    <section class="card" id="library" aria-label="File library">
-    <div class="tools row"><div class="search" data-icon="search"><input type="search" id="search" placeholder="Search files" aria-label="Search by filename"></div>
+    <div class="tools row"><div class="search" data-icon="search"><input type="search" id="search" placeholder="Search files or tags" aria-label="Search by filename or tag"></div>
     <select id="sort" aria-label="Sort files"><option value="new">Newest</option><option value="old">Oldest</option><option value="name">A–Z</option></select>
     <button id="layout"></button>
     <button id="refresh" class="icon" data-icon="refresh" aria-label="Refresh files" title="Refresh files"></button></div>
@@ -366,7 +374,7 @@ mark{background:#ffe588;color:#272218;border-radius:2px}
    </section>
    <section class="card assistant" aria-label="Document questions">
     <div class="row"><span class="spark" data-icon="spark"></span><div><h2>Ask your files</h2><small id="scope" class="truncate">All files with AI access</small></div></div>
-    <div class="row chatBar"><button id="saved" data-icon="clock">Saved chats</button><button class="plain" id="clearChat" hidden>+ New chat</button></div>
+    <div class="row chatBar"><button id="study" data-icon="spark">Study</button><button id="saved" data-icon="clock">Saved chats</button><button class="plain" id="clearChat" hidden>+ New chat</button></div>
     <div class="modelRow row">
      <label for="modelChoice">Model</label>
      <select id="modelChoice"><option value="qwen-1.5b">Qwen2.5 1.5B</option></select>
@@ -705,7 +713,7 @@ function render(){
   $('layout').replaceChildren(icon(grid?'list':'grid'),grid?'List':'Grid')
   $('layout').title=grid?'Switch to list view':'Switch to grid view'
   $('list').classList.toggle('grid',grid&&!removed)
-  const shown=removed?trash.filter(f=>f.name.toLowerCase().includes(query)):files.filter(f=>inView(f,view)&&f.name.toLowerCase().includes(query)&&(!$('folder').value||f.folder===$('folder').value))
+  const shown=removed?trash.filter(f=>f.name.toLowerCase().includes(query)):files.filter(f=>inView(f,view)&&(f.name.toLowerCase().includes(query)||f.tags.some(tag=>tag.includes(query)))&&(!$('folder').value||f.folder===$('folder').value))
   const order=$('sort').value
   shown.sort((a,b)=>order==='name'?a.name.localeCompare(b.name):order==='new'?b.id-a.id:a.id-b.id)
   $('summary').textContent=shown.length+(shown.length===1?' document':' documents')
@@ -795,7 +803,16 @@ function fileRow(f){
   tools.append(star,move)
   if(!f.mine)meta.append(' · '+rights(f.can_download,f.can_ask))
   if(f.can_ask&&f.status==='ready')tools.append(button('Summarize',()=>summarize(f),'plain summarize','spark'))
-  info.append(title,meta,tools)
+  info.append(title,meta)
+  if(f.tags.length){
+    const tags=element('div','tags')
+    for(const tag of f.tags)tags.append(button(tag,()=>{
+      $('search').value=tag
+      render()
+    }))
+    info.append(tags)
+  }
+  info.append(tools)
   const actions=element('div','actions')
   if(f.can_download)actions.append(button('Download '+f.name,()=>download(f),'icon','download'))
   if(f.mine)actions.append(button('Manage access for '+f.name,()=>manage(f),'icon','people'),
@@ -1227,7 +1244,7 @@ async function readStream(body,ui,version){
   }
 }
 
-async function sendQuestion(question,summary=false){
+async function sendQuestion(question,summary=false,task=null){
   if(!question||pending||!selectedModel()?.installed||$('modelChoice').disabled)return
   const model=$('modelChoice').value
   const send=$('askForm').querySelector('button')
@@ -1238,10 +1255,11 @@ async function sendQuestion(question,summary=false){
   send.hidden=send.disabled=true
   $('stop').hidden=false
   const ui=addTurn(question)
+  if(task)ui.mode.textContent='Preparing and checking citations…'
   $('thread').scrollTop=$('thread').scrollHeight
   $('question').value=''
   try{
-    const body=await api('ask','POST',{question,model,conversation,summary,stream:true,
+    const body=await api('ask','POST',{question,model,conversation,summary,task,stream:true,
       file_ids:selected.size?[...selected]:null},pending.signal)
     const result=await readStream(body,ui,version)
     if(version!==chatVersion||!result)return
@@ -1268,6 +1286,102 @@ async function summarize(file){
   render()
   $('thread').closest('section').scrollIntoView({block:'nearest'})
   await sendQuestion('Summary of '+file.name,true)
+}
+
+$('study').onclick=()=>run($('study'),studyDialog)
+async function studyDialog(){
+  if(pending)throw Error('Finish or stop the current response first.')
+  await refresh()
+  const available=files.filter(f=>f.can_ask&&f.status==='ready')
+  if(!available.length)throw Error('Choose a ready document with Ask AI access.')
+  const box=modal('Study tools')
+  const panel=element('div','stack studyBox')
+  box.append(panel)
+  const choices=available.filter(f=>selected.has(f.id))
+  const first=element('select'),second=element('select')
+  function picker(label,select){
+    const wrap=element('label','',label)
+    wrap.append(select)
+    for(const f of available)select.add(new Option(f.name,f.id))
+    return wrap
+  }
+  const firstLabel=picker('Study document',first)
+  if(choices.length)first.value=choices[0].id
+  function chosen(select){return available.find(f=>f.id===Number(select.value))}
+  async function generate(task){
+    if(!selectedModel()?.installed)throw Error('Choose an installed model first.')
+    if(task==='compare'&&first.value===second.value)throw Error('Choose two different files.')
+    const docs=[chosen(first)]
+    if(task==='compare')docs.push(chosen(second))
+    docs.sort((a,b)=>a.id-b.id)
+    const title=task==='compare'?'Compare A · '+docs[0].name+' and B · '+docs[1].name:'Study notes for '+docs[0].name
+    selected.clear()
+    for(const f of docs)selected.add(f.id)
+    $('modal').close()
+    resetThread()
+    render()
+    $('thread').closest('section').scrollIntoView({block:'nearest'})
+    await sendQuestion(title,false,task)
+  }
+  const actions=element('div','studyActions')
+  actions.append(button('Flashcards',()=>practice(chosen(first),false)),
+    button('Quiz',()=>practice(chosen(first),true)))
+  panel.append(firstLabel,button('Create study notes',()=>generate('notes'),'primary','spark'),actions,
+    element('small','','Notes and comparisons sample up to six passages and may omit details. Check the sources. Practice uses exact words from the file.'))
+  if(available.length>1){
+    const secondLabel=picker('Compare with',second)
+    function chooseOther(){
+      for(const option of second.options)option.disabled=option.value===first.value
+      if(second.value===first.value)second.value=available.find(f=>f.id!==Number(first.value)).id
+    }
+    if(choices.length>1)second.value=choices[1].id
+    first.onchange=chooseOther
+    chooseOther()
+    panel.append(secondLabel,button('Compare documents',()=>generate('compare')))
+  }else panel.append(element('small','','Add a second ready file to compare documents.'))
+}
+
+async function practice(file,quiz){
+  const box=modal(quiz?'Quiz':'Flashcards')
+  const panel=element('div','stack studyBox')
+  box.append(panel)
+  let score=0
+  async function show(index){
+    const path='files/'+file.id+'/practice/'+index
+    const card=await api(path)
+    const status=element('small','',file.name+' · '+(index+1)+' of '+card.count)
+    const prompt=element('p','practice',card.prompt)
+    const input=element('input')
+    const action=form(quiz?'Check answer':'Reveal answer',async()=>{
+      if(quiz&&!input.value.trim())throw Error('Enter the missing word or number.')
+      const result=await api(path+'?reveal=true')
+      let feedback='Answer'
+      if(quiz){
+        const correct=input.value.trim().toLowerCase()===result.answer.toLowerCase()
+        if(correct)score++
+        feedback=correct?'Correct':'Expected'
+      }
+      const answer=element('strong','',feedback+' · '+result.answer)
+      const source=button('Source · Page '+result.source.page,()=>openCitation(result.source),'plain','eye')
+      panel.replaceChildren(status,prompt,answer,source)
+      if(quiz)panel.append(element('small','',score+' correct out of '+(index+1)))
+      if(index+1<card.count)panel.append(button('Next',()=>show(index+1),'primary'))
+      else{
+        panel.append(element('h3','',quiz?'Final score · '+score+' / '+card.count:'Deck complete'),
+          button('Try again',()=>practice(file,quiz),'primary'),button('Study tools',studyDialog,'plain'))
+      }
+    })
+    if(quiz){
+      input.placeholder='Missing word or number'
+      input.setAttribute('aria-label',input.placeholder)
+      input.required=true
+      input.autocomplete='off'
+      action.prepend(input)
+    }
+    panel.replaceChildren(status,prompt,action)
+    if(quiz)input.focus()
+  }
+  await show(0)
 }
 
 async function resume(id){
