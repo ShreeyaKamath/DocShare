@@ -758,3 +758,88 @@ def test_stream_stops_on_logout(invitation, monkeypatch):
     monkeypatch.setattr(rag.generation, "completion", stream)
     response = client.post("/api/ask", headers=owner, json={"question": "iris", "stream": True})
     assert "First" in response.text and "later content" not in response.text and "error" in response.text
+
+
+def test_tags_and_practice_follow_ai_grants(invitation):
+    owner, reader, recipient, _ = invitation
+    text = "Libraries allow students to borrow books for 14 days. Libraries charge 5 rupees per late day."
+    fid = client.post("/api/files", headers=owner, files={"file": ("rules.txt", text)}).json()["id"]
+    path = f"/api/files/{fid}"
+    card = path + "/practice/0"
+    assert client.get(card, headers=reader).status_code == 404
+    client.post(path + "/share", headers=owner, json=dict(recipient, can_ask=False))
+    assert not client.get("/api/files", headers=reader).json()[0]["tags"]
+    assert client.get(card, headers=reader).status_code == 404
+    client.post(path + "/share", headers=owner, json=dict(recipient, can_download=False))
+    item = client.get("/api/files", headers=reader).json()[0]
+    assert item["tags"][0] == "libraries" and "sample" not in item
+    prompt = client.get(card, headers=reader).json()
+    assert prompt["count"] == 2 and "____" in prompt["prompt"] and "answer" not in prompt
+    answer = client.get(card + "?reveal=true", headers=reader).json()
+    assert answer["answer"] == "14" and answer["source"]["file_id"] == fid
+    client.post(path + "/revoke", headers=owner, json=recipient)
+    assert client.get(card + "?reveal=true", headers=reader).status_code == 404
+    client.post(path + "/trash", headers=owner)
+    assert client.get(card, headers=owner).status_code == 404
+
+
+def test_compare_requires_both_files_and_checks_saved_chat(invitation, monkeypatch):
+    owner, reader, recipient, url = invitation
+    first = int(url.split("/")[-1])
+    second = client.post("/api/files", headers=reader, files={"file": ("b.txt", "yellow rose")}).json()["id"]
+    body = {"question": "Compare", "task": "compare", "file_ids": [first, second]}
+    def ask(**changes):
+        return client.post("/api/ask", headers=reader, json={**body, **changes})
+
+    assert ask(file_ids=[second, second]).status_code == 400
+    assert ask(task="notes").status_code == 400
+    assert ask().status_code == 404
+    client.post(url + "/share", headers=owner, json=dict(recipient, can_ask=False))
+    assert ask().status_code == 404
+    client.post(url + "/share", headers=owner, json=recipient)
+    def compare(question, hits, key):
+        assert question == rag.generation.COMPARE
+        assert [h["label"] for h in hits] == ["Document A: ", "Document B: "]
+        return "A has a purple iris [1]. B has a yellow rose [2]."
+
+    monkeypatch.setattr(rag.generation, "generate", compare)
+    result = ask().json()
+    assert "[2]" in result["answer"]
+    assert [s["file_id"] for s in result["sources"]] == [first, second]
+    chat = "/api/chats/" + result["conversation"]
+    assert client.get(chat, headers=reader).status_code == 200
+    client.post(url + "/revoke", headers=owner, json=recipient)
+    assert client.get(chat, headers=reader).status_code == 404
+
+
+def test_study_citation_fallback(invitation, monkeypatch):
+    owner, reader, _, url = invitation
+    fid = int(url.split("/")[-1])
+    req = {"question": "Notes", "task": "notes", "file_ids": [fid], "stream": True}
+    assert client.post("/api/ask", headers=reader, json=req).status_code == 404
+    def generate(question, hits, key):
+        assert question == rag.generation.NOTES
+        yield "Uncited invention [99]"
+
+    monkeypatch.setattr(rag.generation, "completion", generate)
+    reply = client.post("/api/ask", headers=owner, json=req)
+    assert "invention" not in reply.text
+    assert reply.json()["answer"] == "purple iris [1]"
+    assert reply.json()["mode"] == "Source extracts"
+
+
+def test_practice_deck_avoids_duplicate_answers():
+    from app.study import cards
+    hit = {"text": "A telescope magnifies the distant planets. A telescope magnifies the distant planets."}
+    deck = cards([hit])
+    assert len({answer.lower() for _, answer, _ in deck}) == len(deck)
+    assert cards([{"text": "Too short."}]) == []
+
+
+def test_comparison_numbers_require_support_on_each_line():
+    from app.study import cited_points
+    hits = [{"file_id": 1, "text": "14 days and 5 rupees"},
+            {"file_id": 2, "text": "21 days and 3 rupees"}]
+    assert not cited_points("14 vs 21 days [1]\n5 vs 3 rupees [2]", hits)
+    line = "14 vs 21 days [1] [2]"
+    assert cited_points(line, hits) == line
