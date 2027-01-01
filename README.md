@@ -8,7 +8,7 @@
 ![JavaScript](https://img.shields.io/badge/JavaScript-F7DF1E?logo=javascript&logoColor=222222)
 ![Docker](https://img.shields.io/badge/Docker-2496ED?logo=docker&logoColor=white)
 
-**DocShare is a self-hosted document sharing and search application.** Users can ask questions across files they own or have permission to read. The same access rules govern downloads, search results, and the sources used to answer questions.
+**DocShare is a self-hosted document sharing and search application.** Owners control who can preview, download, and ask questions about their files. Search and answers use only documents the signed-in user owns or has permission to query.
 
 Upload PDFs, text, Markdown, PNG, or JPEG files up to 10 MB and share them directly or through expiring invitations. **Retrieval-augmented generation (RAG)** runs locally by default. DocShare combines keyword and semantic search to answer questions from up to three permitted passages. No paid API key is required.
 
@@ -34,7 +34,7 @@ Open [DocShare](http://127.0.0.1:8000), create an account, and upload a document
 
 ## Workspace
 
-- Select up to 50 ready files with the checkboxes to limit chat. An empty selection searches all accessible files. Filename and folder filters affect the library view only.
+- Select up to 50 ready files with the checkboxes to limit chat. An empty selection searches all files with AI access. Filename and folder filters affect the library view only.
 - Choose **Upload files** or drag several documents into the library. Each file has a 10 MB limit. Successful uploads stay in the library if another file fails. Retry just the failed files from the dialog.
 - Switch between **Grid** and **List**. Grid previews show the first PDF page, a resized image, or the beginning of a text document. Your browser remembers the layout.
 - **Trash** keeps files until you permanently delete them. Moving a file there revokes shares and invitations, hides related chats, and excludes it from search and answers. Restoring the file makes it private and brings back your related chats if all their sources are accessible. Permanent deletion removes the file and dependent chats.
@@ -68,15 +68,22 @@ If any contributing file becomes inaccessible, the conversation is hidden and it
 
 **Optional Claude integration.** Set `ANTHROPIC_API_KEY` in a private `.env` file to make Claude available to signed-in users. Selecting Claude sends questions and retrieved passages to Anthropic and may incur charges.
 
+## Account security
+
+Select the shield beside **Sign out** to view active sessions, end a specific session, or **Sign out everywhere**. Browser and device labels are approximate. Each session expires after 24 hours. Signing out invalidates the session on the server.
+
+**Change password** requires the current password and a different new password of at least eight characters. DocShare replaces the current session and ends all others. Failed password checks count toward the login rate limit.
+
 ## Sharing and access
 
 Open **Manage access** on a file you own to review recipients and invitations.
 
-- **Share** grants direct access until revoked.
+- All recipients can preview the document. Choose **Download** to allow the original file and **Ask AI** to allow retrieval, summaries, citations, and saved chats. Leave both unchecked for preview only. Recipients can still copy or capture displayed content.
+- **Share** grants direct access until revoked. Use **Edit access** to change a direct grant. Existing shares and invitations retain both permissions when upgrading.
 - **Create link** invites one registered account for 1 minute to 30 days. The recipient must sign in and accept. Expiry runs from creation.
 - **Cancel link** preserves direct access. **Revoke all access** removes both grants for that recipient.
 
-Downloads and retrieval use the same visibility rule. DocShare rechecks access after retrieval and before returning an answer. Revocation cannot recall downloaded copies. A localhost link works only on the host machine.
+Direct access and accepted, unexpired invitations combine. To remove a permission, remove it from every active grant. DocShare rechecks access during answer generation. Revocation cannot recall previously delivered content. A localhost link works only on the host machine.
 
 ## Technology stack
 
