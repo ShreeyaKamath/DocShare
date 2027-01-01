@@ -3,11 +3,11 @@ import json
 import secrets
 import time
 
-from .db import db, VISIBLE
+from .db import db, ASK
 
 READABLE = f"""ch.user_id=:u AND NOT EXISTS (
     SELECT 1 FROM chat_files cf WHERE cf.chat_id=ch.id
-    AND NOT EXISTS (SELECT 1 FROM files f WHERE f.id=cf.file_id AND {VISIBLE}))"""
+    AND NOT EXISTS (SELECT 1 FROM files f WHERE f.id=cf.file_id AND {ASK}))"""
 
 
 def listing(uid):
@@ -85,7 +85,7 @@ def read(uid, token):
             hits = []
             for fid, cid in json.loads(row["sources"]):
                 hit = c.execute(f"""SELECT c.id,c.file_id,c.page,c.text,f.name FROM chunks c
-                    JOIN files f ON f.id=c.file_id WHERE c.id=:cid AND f.id=:fid AND {VISIBLE}""",
+                    JOIN files f ON f.id=c.file_id WHERE c.id=:cid AND f.id=:fid AND {ASK}""",
                     {"u": uid, "fid": fid, "cid": cid}).fetchone()
                 if not hit:
                     return None
