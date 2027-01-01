@@ -8,11 +8,13 @@ load_dotenv()
 from fastapi import BackgroundTasks, Depends, FastAPI, Header, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, StreamingResponse, Response
 from pydantic import BaseModel, Field
-from . import generation, memory, rag, study
+from . import generation, memory, monitoring, rag, study
 from typing import Literal
 from .db import db, DATA, VISIBLE, ACTIVE, DOWNLOAD, ASK
 
 app = FastAPI(title="DocShare")
+app.add_middleware(monitoring.RequestLog)
+app.include_router(monitoring.router)
 
 
 class AnswerStream(StreamingResponse):
