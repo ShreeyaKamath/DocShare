@@ -13,6 +13,7 @@ CREATE INDEX IF NOT EXISTS attempts_time ON login_attempts(attempted);
 CREATE INDEX IF NOT EXISTS attempts_ip ON login_attempts(ip);
 CREATE TABLE IF NOT EXISTS files(id INTEGER PRIMARY KEY AUTOINCREMENT, owner_id INTEGER, name TEXT,
   status TEXT DEFAULT 'processing');
+CREATE TABLE IF NOT EXISTS trash(file_id INTEGER PRIMARY KEY REFERENCES files(id) ON DELETE CASCADE, removed INTEGER);
 CREATE TABLE IF NOT EXISTS shares(file_id INTEGER, user_id INTEGER, PRIMARY KEY(file_id, user_id));
 CREATE TABLE IF NOT EXISTS organization(
   user_id INTEGER, file_id INTEGER, folder TEXT DEFAULT '', favorite INTEGER DEFAULT 0,
@@ -50,6 +51,7 @@ with db() as c:
     c.executescript(SCHEMA)
 
 # The single definition of "who can see a file", used by download AND retrieval.
-VISIBLE = """(f.owner_id = :u OR f.id IN (SELECT file_id FROM shares WHERE user_id = :u)
+ACTIVE = "f.id NOT IN (SELECT file_id FROM trash)"
+VISIBLE = ACTIVE + """ AND (f.owner_id = :u OR f.id IN (SELECT file_id FROM shares WHERE user_id = :u)
     OR f.id IN (SELECT file_id FROM links WHERE user_id = :u AND accepted = 1
                 AND expires > CAST(strftime('%s','now') AS INTEGER)))"""
