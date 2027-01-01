@@ -843,3 +843,42 @@ def test_comparison_numbers_require_support_on_each_line():
     assert not cited_points("14 vs 21 days [1]\n5 vs 3 rupees [2]", hits)
     line = "14 vs 21 days [1] [2]"
     assert cited_points(line, hits) == line
+
+
+def test_health_probes(monkeypatch):
+    import sqlite3
+    from app import monitoring
+
+    assert client.get("/health/live").json() == {"status": "alive"}
+    assert client.get("/health/ready").json() == {"status": "ready"}
+
+    def unavailable(*args, **kwargs):
+        raise sqlite3.OperationalError("private database details")
+
+    monkeypatch.setattr(monitoring, "db", unavailable)
+    response = client.get("/health/ready")
+    assert response.status_code == 503
+    assert response.json() == {"status": "unavailable"}
+    assert client.get("/health/live").status_code == 200
+
+
+def test_readiness_on_storage_failure(monkeypatch, tmp_path):
+    from app import monitoring
+
+    monkeypatch.setattr(monitoring, "DATA", tmp_path / "missing")
+    response = client.get("/health/ready")
+    assert response.status_code == 503
+    assert str(tmp_path) not in response.text
+
+
+def test_request_log_omits_private_values(caplog):
+    import logging
+
+    headers = signup(uuid4().hex + "@logs.test")
+    with caplog.at_level(logging.INFO, logger="uvicorn.error"):
+        response = client.get("/api/chats/private-id?note=private-value", headers=headers)
+    assert response.status_code == 404
+    logs = " ".join(record.getMessage() for record in caplog.records if record.name == "uvicorn.error")
+    assert "route=/api/chats/{token} status=404 duration_ms=" in logs
+    assert "private-id" not in logs and "private-value" not in logs
+    assert headers["Authorization"].split()[1] not in logs
