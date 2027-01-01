@@ -19,6 +19,16 @@ CREATE TABLE IF NOT EXISTS organization(
   PRIMARY KEY(user_id,file_id));
 CREATE TABLE IF NOT EXISTS activity(
   id INTEGER PRIMARY KEY, actor INTEGER, file_id INTEGER, action TEXT, created INTEGER);
+CREATE TABLE IF NOT EXISTS chats(
+  id TEXT PRIMARY KEY, user_id INTEGER, model TEXT, selection TEXT, title TEXT, updated REAL);
+CREATE INDEX IF NOT EXISTS chats_by_user ON chats(user_id, updated);
+CREATE TABLE IF NOT EXISTS chat_files(
+  chat_id TEXT REFERENCES chats(id) ON DELETE CASCADE, file_id INTEGER,
+  PRIMARY KEY(chat_id, file_id));
+CREATE TABLE IF NOT EXISTS turns(
+  id INTEGER PRIMARY KEY, chat_id TEXT REFERENCES chats(id) ON DELETE CASCADE,
+  question TEXT, answer TEXT, mode TEXT, sources TEXT);
+CREATE INDEX IF NOT EXISTS turns_by_chat ON turns(chat_id, id);
 CREATE TABLE IF NOT EXISTS links(file_id INTEGER, user_id INTEGER, digest TEXT UNIQUE,
   expires INTEGER, accepted INTEGER DEFAULT 0, PRIMARY KEY(file_id, user_id));
 CREATE TABLE IF NOT EXISTS chunks(id INTEGER PRIMARY KEY, file_id INTEGER, page INTEGER, text TEXT, vec BLOB);
@@ -29,6 +39,7 @@ CREATE VIRTUAL TABLE IF NOT EXISTS chunks_fts USING fts5(text);
 def db():
     con = sqlite3.connect(DATA / "app.db", timeout=30)
     con.row_factory = sqlite3.Row
+    con.execute("PRAGMA foreign_keys=ON")
     try:
         with con:
             yield con
